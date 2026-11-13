@@ -88,7 +88,10 @@ describe("opt-out end to end against Postgres", { skip: url ? false : "TEST_DATA
     createAppEmoji: async () => assert.fail("should not upload"),
     deleteAppEmoji: async () => assert.fail("should not delete"),
   };
-  const section = (embeds: Shown, name: string) => embeds.flatMap((e) => e.fields).find((f) => f.name.includes(name))?.value.split("\n\n") ?? [];
+  // A section's items, without the color circles that end a line when commander_colors is filled (it is on a
+  // copy of the real data and empty on a fresh database; this test is about names, and passes on both).
+  const section = (embeds: Shown, name: string) =>
+    (embeds.flatMap((e) => e.fields).find((f) => f.name.includes(name))?.value.split("\n\n") ?? []).map((item) => item.replace(/ · [⚪🔵⚫🔴🟢🔘 ]+$/gmu, ""));
 
   /** The post, the fixture data behind it, the /preview reply and the cron's message for May, as one text. */
   const outputs = async () => {
@@ -143,6 +146,7 @@ describe("opt-out end to end against Postgres", { skip: url ? false : "TEST_DATA
     await sql`delete from player_optouts where player_id like 'testoo%'`;
     await sql`delete from players where player_id like 'testoo%'`;
     await sql`delete from ingest_log where window_start = '2040-05-01T00:00:00Z'`;
+    await sql`delete from refresh_runs where last_month = '2040-05-01'`;
     await sql`delete from guild_configs where guild_id = ${GUILD}`;
   };
 
@@ -151,6 +155,10 @@ describe("opt-out end to end against Postgres", { skip: url ? false : "TEST_DATA
     const { connect } = await import("../scripts/lib/db");
     sql = connect();
     await cleanup();
+    // The cron posts only from a recent, successful refresh that covered the month (the day before "now").
+    await sql`
+      insert into refresh_runs (started_at, finished_at, success, first_month, last_month)
+      values ('2040-06-19T05:40:00Z', '2040-06-19T05:50:00Z', true, '2040-04-01', '2040-05-01')`;
     // Another player with Alice's name, known from one event in March. Opting Alice out must not touch them.
     await sql`insert into tournaments (tid, name, start_date, participant_count, top_cut, event_class, city, geo_country_name)
               values ('test-oo-old', 'Oo March Meetup', '2040-03-15T12:00:00Z', 20, 4, 'cedh', 'Oo Town', 'Ooland')`;

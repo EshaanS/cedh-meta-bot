@@ -150,7 +150,7 @@ describe("monthly post against Postgres", { skip: url ? false : "TEST_DATABASE_U
     const removeRows = async () => {
       await sql`delete from commander_colors where name in ('Mo Alpha', 'Mo Beta')`;
       await sql`delete from guild_configs where guild_id = ${GUILD}`;
-      await sql`delete from ingest_log where window_start = '2038-08-01T00:00:00Z'`;
+      await sql`delete from refresh_runs where last_month = '2038-08-01'`;
     };
     await removeRows();
     try {
@@ -170,9 +170,10 @@ describe("monthly post against Postgres", { skip: url ? false : "TEST_DATABASE_U
 
       // The cron's post for the same month. Another file's cron can prune this server's row in the instant
       // between listing servers and pruning, so the row is put back and the run repeated if nothing was posted.
+      // The cron posts only from a recent, successful refresh that covered the month.
       await sql`
-        insert into ingest_log (window_start, window_end, tournaments, entries, team_events_skipped, invalid_skipped)
-        values ('2038-08-01T00:00:00Z', '2038-09-01T00:00:00Z', 0, 0, 0, 0)`;
+        insert into refresh_runs (started_at, finished_at, success, first_month, last_month)
+        values ('2038-09-19T05:40:00Z', '2038-09-19T05:50:00Z', true, '2038-07-01', '2038-08-01')`;
       for (let attempt = 0; attempt < 3 && sent.length === 0; attempt++) {
         await sql`insert into guild_configs (guild_id, region_id, channel_id) values (${GUILD}, 'global', 'mo-chan') on conflict (guild_id) do nothing`;
         const summary = await runCron({ sql, discord, allowlist: new Set([GUILD]), now, appId: "77" }, { monthOverride: AUGUST });

@@ -1,12 +1,13 @@
-// Daily cron: on or after the 15th, post the previous month's report to every allowed guild with a channel
-// that hasn't had it yet. At most once per guild and month: each guild is claimed atomically before posting,
+// Daily cron: from the post day and hour (the 7th at 08:00 UTC, config.ts), post the previous month's report to
+// every allowed guild with a channel that hasn't had it yet, and only on data from a fully successful refresh
+// that covered the month, finished after the month had its week to settle, and is recent (refresh_runs). At most once per guild and month: each guild is claimed atomically before posting,
 // and the claim is reverted only when Discord rejects the post. A crash between claim and post skips that
 // guild's month rather than risking a double post.
 import type { Sql } from "../../scripts/lib/db";
 import { redact } from "../../scripts/lib/errors";
 import { composePost, loadPostData, POST_CONFIG, type Embed } from "../../scripts/lib/post";
 import { loadColorEmoji } from "./color-emoji";
-import { isGuildAllowed, POST_FROM_DAY, previousMonth } from "./config";
+import { isGuildAllowed, isPostTime, previousMonth, REFRESH_MAX_AGE_HOURS, settledFrom } from "./config";
 import { deleteGuildData } from "./custom-regions";
 import { DISCORD_ERRORS, DiscordError, type DiscordClient } from "./discord";
 
@@ -39,12 +40,22 @@ export async function runCron(deps: CronDeps, opts: CronOptions = {}): Promise<C
     status: "ok", target, dryRun: !!opts.dryRun, pruned: [], posted: [], wouldPost: [], alreadyClaimed: [], failed: [], deferred: [],
   };
 
-  if (!opts.monthOverride && now.getUTCDate() < POST_FROM_DAY) return { ...summary, status: "before_post_day" };
+  // A month override skips the day and hour check (for posting a past month by hand), never the data guard.
+  if (!opts.monthOverride && !isPostTime(now)) return { ...summary, status: "before_post_day" };
 
-  // Data guard: ingest_log only records a month once it ended at least 14 days before it was fetched.
-  const [logged] = await sql<{ ok: number }[]>`
-    select 1 as ok from ingest_log where window_start = (${targetDate}::date)::timestamp at time zone 'UTC'`;
-  if (!logged) return { ...summary, status: "data_not_ready" };
+  // Data guard: a fully successful refresh must have covered the month, finished on or after the post day of
+  // the following month (so the data includes the settling week), and finished recently (so a pipeline that
+  // has stopped working can't post from old data). Otherwise nothing is posted and the next run tries again.
+  const oldest = new Date(now.getTime() - REFRESH_MAX_AGE_HOURS * 3_600_000);
+  const [fresh] = await sql<{ ok: number }[]>`
+    select 1 as ok from refresh_runs
+    where success
+      and first_month <= ${targetDate}::date and last_month >= ${targetDate}::date
+      and finished_at >= ${settledFrom(target)}
+      and finished_at >= ${oldest}
+      and finished_at <= ${now}
+    limit 1`;
+  if (!fresh) return { ...summary, status: "data_not_ready" };
 
   // Prune what belongs to guilds the bot is no longer in (no HTTP event exists for bot removal): the config
   // and the guild's custom regions. A guild can own regions without ever having set a channel or region.

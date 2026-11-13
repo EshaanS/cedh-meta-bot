@@ -11,10 +11,9 @@ const url = process.env.TEST_DATABASE_URL;
 describe("custom regions against Postgres", { skip: url ? false : "TEST_DATABASE_URL not set" }, () => {
   let sql: Sql;
   const A = "crtest-a", B = "crtest-b", L = "crtest-limit", ORPHAN = "crtest-orphan";
-  const now = new Date(Date.UTC(2034, 3, 20)); // 20 April 2034: the previous month is March, after the 15th
+  const now = new Date(Date.UTC(2034, 3, 20)); // 20 April 2034: the previous month is March, past the post day
   const MONTH = "2034-03-01";
   let insertedRegions: string[] = [];
-  let insertedLog = false;
   let regionless = { code: "", name: "" }; // a country a continent lists that has no region row (Luxembourg on real data)
 
   type Sent = { content?: string; embeds?: { title: string; description?: string; fields: { name: string; value: string }[] }[] };
@@ -137,16 +136,17 @@ describe("custom regions against Postgres", { skip: url ? false : "TEST_DATABASE
     await sql`
       insert into entries (tid, standing_index, leader, wins, draws, losses, byes, wins_swiss, wins_bracket, losses_swiss, losses_bracket)
       select 'test-cr-spokane', 2 + g, 'Test Commander ' || (g % 10), 3, 1, 1, 0, 3, 0, 1, 0 from generate_series(0, 99) g`;
-    const log = await sql`
-      insert into ingest_log (window_start, window_end, tournaments, entries, team_events_skipped, invalid_skipped)
-      values ('2034-03-01T00:00:00Z', '2034-03-31T23:59:59Z', 0, 0, 0, 0) on conflict (window_start) do nothing returning window_start`;
-    insertedLog = log.length > 0;
+    // The cron posts only from a recent, successful refresh that covered the month (refresh_runs).
+    await sql`delete from refresh_runs where last_month = '2034-03-01'`;
+    await sql`
+      insert into refresh_runs (started_at, finished_at, success, first_month, last_month)
+      values ('2034-04-19T05:40:00Z', '2034-04-19T05:50:00Z', true, '2034-02-01', '2034-03-01')`;
   });
 
   after(async () => {
     await cleanup();
     for (const id of [...insertedRegions].reverse()) await sql`delete from regions where id = ${id}`;
-    if (insertedLog) await sql`delete from ingest_log where window_start = '2034-03-01T00:00:00Z'`;
+    await sql`delete from refresh_runs where last_month = '2034-03-01'`;
     await sql.end();
   });
 

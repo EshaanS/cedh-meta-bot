@@ -15,7 +15,7 @@
     "quality": "tsx --env-file-if-exists=.env scripts/quality.ts",
     "geocode": "tsx --env-file-if-exists=.env scripts/geocode.ts",
     "classify": "tsx --env-file-if-exists=.env scripts/classify.ts",
-    "refresh": "npm run backfill -- --months 2 && npm run classify && npm run standings && npm run geocode && npm run regions && npm run pair-commanders && npm run color-identity",
+    "refresh": "tsx --env-file-if-exists=.env scripts/refresh.ts",
     "regions": "tsx --env-file-if-exists=.env scripts/regions.ts",
     "report": "tsx --env-file-if-exists=.env scripts/report.ts",
     "preview": "tsx --env-file-if-exists=.env scripts/preview.ts",

@@ -9,8 +9,9 @@ const url = process.env.TEST_DATABASE_URL;
 describe("discord app against Postgres", { skip: url ? false : "TEST_DATABASE_URL not set" }, () => {
   let sql: Sql;
   let realGuilds: string[] = [];
-  const POSTED_MONTH = "2026-09"; // logged in ingest_log in the local test data
-  const now = new Date(Date.UTC(2026, 10, 20)); // after the 15th
+  const POSTED_MONTH = "2026-09"; // in the local test data
+  const now = new Date(Date.UTC(2026, 10, 20)); // 20 November 2026: past the post day
+  let refreshRunId: string | undefined;
 
   type Sent = { channelId: string; payload: { content?: string; embeds?: unknown[] } };
   async function fakeDiscord(opts: { failChannels?: Record<string, { status: number; code: number }>; guilds?: string[] } = {}) {
@@ -62,8 +63,15 @@ describe("discord app against Postgres", { skip: url ? false : "TEST_DATABASE_UR
     sql = connect();
     realGuilds = (await sql<{ guild_id: string }[]>`select guild_id from guild_configs where guild_id not like 'test-%'`).map((r) => r.guild_id);
     await resetTestRows();
+    // The cron posts only from a recent, successful refresh that covered the month: one the day before "now".
+    // Only this row is removed afterwards, so real rows in a copy of the data are left alone.
+    const inserted = await sql<{ id: string }[]>`
+      insert into refresh_runs (started_at, finished_at, success, first_month, last_month)
+      values ('2026-11-19T05:40:00Z', '2026-11-19T05:50:00Z', true, '2026-09-01', '2026-10-01') returning id`;
+    refreshRunId = inserted[0]!.id;
   });
   after(async () => {
+    if (refreshRunId) await sql`delete from refresh_runs where id = ${refreshRunId}`;
     await resetTestRows();
     await sql.end();
   });
@@ -149,7 +157,10 @@ describe("discord app against Postgres", { skip: url ? false : "TEST_DATABASE_UR
     const d = await fakeDiscord();
     const deps = { sql, discord: d.client, allowlist: "all" as const, now };
     assert.equal((await runCron(deps, { monthOverride: "2030-01" })).status, "data_not_ready");
-    assert.equal((await runCron({ ...deps, now: new Date(Date.UTC(2026, 10, 8)) })).status, "before_post_day");
+    // Without a month override: nothing before the 7th at 08:00 UTC; after it, the data guard decides (the
+    // only refresh on record finished later than this "now").
+    assert.equal((await runCron({ ...deps, now: new Date("2026-11-07T07:59:59Z") })).status, "before_post_day");
+    assert.equal((await runCron({ ...deps, now: new Date("2026-11-08T00:00:00Z") })).status, "data_not_ready");
   });
 
   test("interactions: /region set, /region show, /channel set, /preview and autocomplete", async () => {

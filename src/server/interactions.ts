@@ -5,7 +5,7 @@ import type { Sql } from "../../scripts/lib/db";
 import { redact } from "../../scripts/lib/errors";
 import { composePost, loadPostData, POST_CONFIG } from "../../scripts/lib/post";
 import { loadColorEmoji } from "./color-emoji";
-import { isGuildAllowed, monthName, POST_FROM_DAY, previousMonth } from "./config";
+import { isGuildAllowed, isPostTime, monthName, postDateText, postHourText, previousMonth } from "./config";
 import {
   addPlaces, centerOptions, createRegion, deleteRegion, findGuildRegion, fold, listGuildRegions, matchCenters, matchPlaces, placeOptions,
   REGION_CONFIG, RegionError, regionPlaces, removePlaces, resolveAddRequest, targetRegion, type GuildRegion,
@@ -173,12 +173,11 @@ async function regionShow(deps: InteractionDeps, guildId: string): Promise<Messa
   if (cfg?.channel_id) {
     const cur = currentMonth(now);
     if (cfg.last_posted && cfg.last_posted.slice(0, 7) >= target) {
-      const next = previousMonth(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 1)));
-      lines.push(`Next report: ${monthName(cur)}, on or after ${POST_FROM_DAY} ${monthName(next)}.`);
-    } else if (now.getUTCDate() < POST_FROM_DAY) {
-      lines.push(`Next report: ${monthName(target)}, on or after ${POST_FROM_DAY} ${monthName(cur)}.`);
+      lines.push(`Next report: ${monthName(cur)}, on ${postDateText(cur)}.`);
+    } else if (!isPostTime(now)) {
+      lines.push(`Next report: ${monthName(target)}, on ${postDateText(target)}.`);
     } else {
-      lines.push(`Next report: ${monthName(target)}, with the next daily run once the data is final.`);
+      lines.push(`Next report: ${monthName(target)}, with the next daily run at ${postHourText()}, once the data has been refreshed.`);
     }
   }
   return reply(lines.join("\n"));
@@ -272,8 +271,8 @@ async function preview(deps: InteractionDeps, guildId: string): Promise<MessageP
   const data = await loadPostData(sql, cfg?.region_id ?? "global", month);
   const { embeds } = composePost(data, POST_CONFIG, { colorEmoji: await loadColorEmoji(deps.discord, deps.appId) });
   const lines = [`Preview of the ${monthName(month)} report (only you can see this).`];
-  if (now.getUTCDate() < POST_FROM_DAY) {
-    lines.push(`${monthName(month)} data is still settling; the posted version goes out on or after ${POST_FROM_DAY} ${monthName(currentMonth(now))}.`);
+  if (!isPostTime(now)) {
+    lines.push(`${monthName(month)} data is still settling; the report is posted on ${postDateText(month)}.`);
   }
   return { content: lines.join("\n"), embeds };
 }

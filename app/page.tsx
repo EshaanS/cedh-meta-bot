@@ -1,4 +1,6 @@
 // Install and privacy page. Permissions: View Channel (1024) + Send Messages (2048) + Embed Links (16384).
+import { postDayOrdinal, postTimeText } from "../src/server/config";
+
 export const dynamic = "force-dynamic";
 
 const PERMISSIONS = 1024 + 2048 + 16384;
@@ -15,6 +17,10 @@ export default function Home() {
       <p>A Discord bot that posts a monthly cEDH meta report for the region your server chooses.</p>
       {installUrl ? <p><a href={installUrl}>Add Field Report to a server</a></p> : <p>Install link unavailable (app not configured).</p>}
       <p>It asks only for View Channel, Send Messages and Embed Links. Commands are limited to members with Manage Server.</p>
+      <p>
+        Each month&apos;s report covers the previous calendar month and is posted on the {postDayOrdinal()} at {postTimeText()}. A server that
+        sets its channel later in the month gets the report with the next daily run.
+      </p>
 
       <h2>Privacy</h2>
       <p>

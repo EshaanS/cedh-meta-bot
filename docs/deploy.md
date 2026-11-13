@@ -24,7 +24,8 @@ Nothing here posts outside your test server. The guild gate fails closed: with n
    | `CONTACT_EMAIL` | shown on the privacy page; players write here to ask not to be named, so set it before posting |
 
 3. Deploy, then open `https://<your-app>.vercel.app/`. The page should show an "Add Field Report to a server" link.
-4. `vercel.json` schedules `/api/cron` daily at 15:17 UTC. Vercel sends `Authorization: Bearer $CRON_SECRET` itself.
+4. `vercel.json` schedules `/api/cron` daily at 08:00 UTC. Vercel sends `Authorization: Bearer $CRON_SECRET` itself. On the
+   Hobby plan Vercel fires a daily cron some time within its hour, so 08:00 to 08:59 UTC; on Pro it is to the minute.
 
 ## 3. Point Discord at the app
 In the Developer Portal, under General Information → Interactions Endpoint URL, enter
@@ -47,8 +48,10 @@ npm run register-commands -- --guild <test server id>
    - `/preview` → shows last month's report, visible only to you.
 
 ## 6. Trigger the cron by hand
-A month can only be posted once `ingest_log` has it. That happens when `npm run refresh` runs at least 14
-days after the month ends.
+A month can be posted only from a successful refresh, at most 72 hours old, that covered the month and finished
+on or after the 7th of the following month (see "Schedule and automatic refresh" below). Without `?month=` the
+cron does nothing before the 7th at 08:00 UTC; with it, the day and hour are skipped but the data check is not.
+If the reply's `status` is `data_not_ready`, run `npm run refresh` and call it again.
 ```
 curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-app>.vercel.app/api/cron?month=2026-09&dry_run=1"
 ```
@@ -59,6 +62,95 @@ The second call posts once to your test channel. Run it again: `posted` is empty
 
 ## 7. Removal
 Kick the bot from the test server. The next cron run lists the bot's guilds and deletes that server's settings.
+
+## 8. Schedule and automatic refresh (migration 019)
+
+Reports are posted on the 7th of each month at 08:00 UTC (midnight PST, 1 AM PDT) and cover the previous
+calendar month. Nothing has to be run by hand:
+
+| when (UTC) | what | where |
+|---|---|---|
+| 05:40 daily | `npm run refresh`, then a call to `/api/cron` | GitHub Actions, workflow "Refresh" |
+| 08:00 daily (08:00–08:59 on Hobby) | `/api/cron` | Vercel |
+
+The cron posts only from the 7th at 08:00 UTC, once per server per month, and only if a refresh succeeded on or
+after the 7th and within the last 72 hours. A server that sets its channel later in the month gets the report at
+the next run. Every refresh, by hand or by the workflow, is one row in `refresh_runs`.
+
+### Set it up (once)
+1. `npm run migrate` (adds `refresh_runs`). Do this before deploying: the new cron reads the table.
+2. On GitHub: Settings → Secrets and variables → Actions → New repository secret, four times:
+
+   | name | value |
+   |---|---|
+   | `TOPDECK_API_KEY` | the TopDeck API key, as in your local `.env` |
+   | `DATABASE_URL` | the Supabase **session pooler** URI, port **5432**, as in your local `.env` (not Vercel's 6543 one) |
+   | `CRON_SECRET` | the same value as `CRON_SECRET` on Vercel |
+   | `SITE_URL` | `https://<your-app>.vercel.app` (no path) |
+
+3. On GitHub: Settings → Actions → General.
+   - Actions permissions: "Allow <owner>, and select non-<owner>, actions and reusable workflows", with "Allow
+     actions created by GitHub" ticked. The workflow uses only `actions/checkout` and `actions/setup-node`.
+   - Fork pull request workflows: require approval for all outside collaborators (the default or stricter).
+   - Workflow permissions: "Read repository contents and packages permissions", and leave "Allow GitHub Actions to
+     create and approve pull requests" unticked.
+4. Merge to `main` and push. Scheduled workflows run only from the default branch.
+
+### Run it by hand, and check it worked
+- On GitHub: Actions → Refresh → Run workflow → branch `main`. Locally: `npm run refresh`.
+- A good run's log ends with lines like these (the workflow hides everything else on purpose, because the logs
+  of a public repository are public):
+
+  ```
+  refresh: run 12 covers 2026-09 to 2026-10
+  refresh: backfill ok (41.2s)
+  …
+  refresh: run 12 succeeded
+  cron: HTTP 200, status ok, posted 0, failed 0, deferred 0
+  ```
+
+  `status before_post_day` (before the 7th at 08:00 UTC) and `posted 0` (everyone already has the report) are
+  normal.
+- In the Supabase SQL editor:
+
+  ```sql
+  select id, started_at, finished_at, success, failed_step, first_month, last_month
+  from refresh_runs order by id desc limit 5;
+  ```
+
+  `success` is `true` for a good run, `false` with the step's name for a failed one, and empty for a run that is
+  still going or died.
+- What the cron would do right now, without posting:
+  `curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-app>.vercel.app/api/cron?dry_run=1"`
+
+### When a run fails
+- The log names the step (`refresh: geocode FAILED (exit 1) …`) and `refresh_runs.failed_step` holds it. Nothing
+  else is shown. Run `npm run refresh` on your machine to see the error; every step is safe to repeat.
+- GitHub emails you about a failed run if your notification settings for Actions allow it.
+- Posting is protected: the cron answers `data_not_ready` until a refresh succeeds. Two failed mornings in a row
+  are tolerated (a successful refresh counts for 72 hours); after that nothing is posted.
+
+### Pause it
+Actions → Refresh → the "…" menu → Disable workflow. Refreshes stop, and within 72 hours the cron stops
+posting (`data_not_ready`). Enable it again from the same menu.
+
+### GitHub switches it off after 60 quiet days
+In a public repository GitHub disables scheduled workflows when the repository has had no activity for 60 days,
+and emails you before it does. Any commit resets the clock. To switch it back on: Actions → Refresh → Enable
+workflow.
+
+### Post a past month by hand
+1. `npm run refresh -- --months N`, with N large enough to reach the month (on 12 November, September needs 2,
+   June needs 5). Backfill still skips months it has already stored as final.
+2. `curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-app>.vercel.app/api/cron?month=2026-06&dry_run=1"`,
+   then the same without `&dry_run=1`. Do it within 72 hours of the refresh. A server gets a past month only if
+   it has not already had that month or a later one.
+
+### Updating the pinned actions
+The two actions are pinned to full commit SHAs. To move to a newer release, pick one at least 14 days old,
+get its commit with `git ls-remote https://github.com/actions/checkout refs/tags/v7.0.1` (and the same for
+`setup-node`), and put the SHA and the version comment in `.github/workflows/refresh.yml`. `npm test` checks
+the file's security properties.
 
 ## Custom regions
 A server admin can build a region from places and use it as the server's region. Needs migration 015; after
@@ -204,4 +296,5 @@ keep names current, and honor privacy requests (`docs/permissions.md`).
    to be named, which TopDeck's permission depends on.
 1. In Vercel, set `ALLOW_ALL_GUILDS=true`, or add servers to `ALLOWED_GUILD_IDS`, and redeploy.
 2. Run `npm run register-commands -- --global --confirm-global`. Global commands can take up to an hour to appear.
-3. Keep running `npm run refresh` after the 14th of each month. The cron refuses to post a month whose data isn't final.
+3. Check that the Refresh workflow is enabled and ran this morning (`refresh_runs`, section 8). The cron posts
+   only from a successful refresh that is at most 72 hours old.

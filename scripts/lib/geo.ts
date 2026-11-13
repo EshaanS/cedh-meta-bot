@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 import whichPolygon from "which-polygon";
 
 export const ADMIN1_FILE = fileURLToPath(new URL("../../data/ne_10m_admin_1_states_provinces.geojson", import.meta.url));
-const ADMIN1_URL =
+export const ADMIN1_URL =
   "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_1_states_provinces.geojson";
-const ADMIN1_SHA256 = "22d0e3ad85eb3e27f17cabf8ba2d50e554fbc27a87796ff891d958185da62fb5";
+export const ADMIN1_SHA256 = "22d0e3ad85eb3e27f17cabf8ba2d50e554fbc27a87796ff891d958185da62fb5";
 /** Nearby search for points just outside a polygon (e.g. waterfront venues at 1:10m): rings of 8 points. */
 const NEARBY_RINGS_DEG = [0.02, 0.05];
 
