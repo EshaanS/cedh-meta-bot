@@ -1,5 +1,8 @@
-// Install and privacy page. Permissions: View Channel (1024) + Send Messages (2048) + Embed Links (16384).
+// Install page: what the bot is, the install link, how to get a first report, and the permissions it asks for.
+// Permissions: View Channel (1024) + Send Messages (2048) + Embed Links (16384). Privacy and terms have their
+// own pages; the footer (app/layout.tsx) links to them and carries the fan content notice.
 import { postDayOrdinal, postTimeText } from "../src/server/config";
+import { CEDHSTATS_URL, TOPDECK_URL } from "../src/site/text";
 
 export const dynamic = "force-dynamic";
 
@@ -7,7 +10,6 @@ const PERMISSIONS = 1024 + 2048 + 16384;
 
 export default function Home() {
   const appId = process.env.DISCORD_APP_ID;
-  const contact = process.env.CONTACT_EMAIL;
   const installUrl = appId
     ? `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(appId)}&scope=bot%20applications.commands&permissions=${PERMISSIONS}`
     : null;
@@ -16,32 +18,42 @@ export default function Home() {
       <h1>Field Report</h1>
       <p>A Discord bot that posts a monthly cEDH meta report for the region your server chooses.</p>
       {installUrl ? <p><a href={installUrl}>Add Field Report to a server</a></p> : <p>Install link unavailable (app not configured).</p>}
-      <p>It asks only for View Channel, Send Messages and Embed Links. Commands are limited to members with Manage Server.</p>
-      <p>
-        Each month&apos;s report covers the previous calendar month and is posted on the {postDayOrdinal()} at {postTimeText()}. A server that
-        sets its channel later in the month gets the report with the next daily run.
-      </p>
 
-      <h2>Privacy</h2>
-      <p>
-        For each server we store the server ID, the chosen channel ID, the chosen region, and the last month a report was posted.
-        We store nothing about server members. After the bot is removed from a server, that server&apos;s settings are deleted the next
-        time the monthly report job runs. A server admin who wants them deleted sooner can write to the contact address below.
-      </p>
-      <p>
-        If a server admin builds a custom region, we store the name they gave it and the places in it: cities, states, countries,
-        continents, and areas around a city (the city chosen as the center and a distance in kilometres).
-        These belong to that server, are not visible to any other server, hold no user data, and are deleted with the server&apos;s settings.
-      </p>
-      <p>
-        Tournament data comes from public TopDeck.gg results. For players with a TopDeck account we store only the TopDeck player ID and display name,
-        refreshed from TopDeck, to name event winners and top performers. We do not store decklists or Discord details.
-      </p>
-      <p>If you don&apos;t want your name shown in reports, write to the contact address below and we will stop naming you.</p>
-      <p>Contact: {contact ? <a href={`mailto:${contact}`}>{contact}</a> : "not yet published"}</p>
+      <h2>Getting started</h2>
+      <ol>
+        <li>Add Field Report to your server with the link above. Its commands are limited to members with Manage Server.</li>
+        <li>
+          Run <code>/channel set</code> and pick the channel for reports. <strong>Nothing is posted until a channel is set.</strong>
+        </li>
+        <li>
+          Run <code>/region set</code> to choose the region the report covers, or <code>/region create</code> to build your own area from
+          cities, states, countries or a distance around a city. Until you choose, the report is Global.
+        </li>
+        <li>
+          Reports are posted on the {postDayOrdinal()} of each month at {postTimeText()} and cover the previous calendar month. A server
+          that sets its channel later in the month gets the report with the next daily run.
+        </li>
+        <li>
+          Run <code>/preview</code> at any time to see the latest report. Only you see it.
+        </li>
+      </ol>
 
+      <h2>Permissions</h2>
+      <p>The install link asks for three permissions and nothing else:</p>
+      <ul>
+        <li>View Channel, to see the channel you choose.</li>
+        <li>Send Messages, to post the report there.</li>
+        <li>Embed Links, because a report is sent as embeds.</li>
+      </ul>
+      <p>The bot does not read messages. If it can&apos;t post in the channel you pick, <code>/channel set</code> says so and names what is missing.</p>
+
+      <h2>The data</h2>
       <p>
-        Data provided by <a href="https://topdeck.gg">TopDeck.gg</a>. Stat methods follow <a href="https://cedhstats.org/about">cedhstats.org</a>.
+        Reports are built from public tournament results. Data provided by <a href={TOPDECK_URL}>TopDeck.gg</a>. Stat methods follow{" "}
+        <a href={CEDHSTATS_URL}>cedhstats.org</a>. Field Report is not affiliated with either.
+      </p>
+      <p>
+        What is stored, and how to stop your name being shown: <a href="/privacy">Privacy</a>. The conditions of use: <a href="/terms">Terms</a>.
       </p>
     </main>
   );

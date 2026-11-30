@@ -381,7 +381,7 @@ describe("bulk add, bulk remove and radius places against Postgres", { skip: url
     const donau = await regionId(A, "Donau");
     assert.deepEqual(await tids(donau), ["neuulm", "ulm"]);
     assert.equal(await anchor(donau), "de");
-    assert.equal(await say(A, "set", { region: "Donau" }), "Region set to Donau.");
+    assert.equal(await say(A, "set", { region: "Donau" }), "Region set to Donau.\nNext: /channel set to choose where reports are posted.");
     assert.doesNotMatch(await say(A, "show"), /Commander stats|not enough data|Reports currently show/);
     const preview = (await run(A, "preview")).embeds!;
     const embed = preview[0]!;

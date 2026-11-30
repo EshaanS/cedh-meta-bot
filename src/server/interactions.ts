@@ -129,29 +129,36 @@ const isPlaceOption = (name: string) => (REGION_CONFIG.placeOptionNames as reado
 const placeValues = (opts: Option[] | undefined) => REGION_CONFIG.placeOptionNames.map((name) => optionValue(opts, name));
 const given = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== "";
 
+/** Added to the /region set reply while the server has no channel: nothing is posted until one is set. */
+export const NEXT_CHANNEL_HINT = "Next: /channel set to choose where reports are posted.";
+
 async function regionSet(deps: InteractionDeps, guildId: string, value: unknown): Promise<MessagePayload> {
   const sql = deps.sql();
+  // The reply says the region is set, and points to /channel set while the server has no channel yet.
+  const done = (name: string, channelId: string | null | undefined) => reply(`Region set to ${name}.${channelId ? "" : `\n${NEXT_CHANNEL_HINT}`}`);
 
   // One of this server's own regions (by the id a choice carries, or by name with or without the list suffix).
   const typed = String(value ?? "").trim();
   const own = await findGuildRegion(sql, guildId, typed.endsWith(OWN_SUFFIX) ? typed.slice(0, -OWN_SUFFIX.length) : typed);
   if (own) {
     if (own.places === 0) return reply(`${own.name} has no places yet. Add some with /region add, then run /region set again.`);
-    await sql`
+    const [saved] = await sql<{ channel_id: string | null }[]>`
       insert into guild_configs (guild_id, region_id) values (${guildId}, ${own.id})
-      on conflict (guild_id) do update set region_id = excluded.region_id, updated_at = now()`;
-    return reply(`Region set to ${own.name}.`);
+      on conflict (guild_id) do update set region_id = excluded.region_id, updated_at = now()
+      returning channel_id`;
+    return done(own.name, saved?.channel_id);
   }
 
   const id = typed.toLowerCase();
   const [region] = await sql<{ id: string; display_name: string }[]>`
     select id, region_label(id) as display_name from regions where id = ${id} and selectable and owner_guild_id is null`;
   if (!region) return reply("That isn't a region I can report on. Start typing and pick one from the list.");
-  await sql`
+  const [saved] = await sql<{ channel_id: string | null }[]>`
     insert into guild_configs (guild_id, region_id) values (${guildId}, ${region.id})
-    on conflict (guild_id) do update set region_id = excluded.region_id, updated_at = now()`;
-  // A report is always about the chosen region and uses only its own data, so there is nothing more to say.
-  return reply(`Region set to ${region.display_name}.`);
+    on conflict (guild_id) do update set region_id = excluded.region_id, updated_at = now()
+    returning channel_id`;
+  // A report is always about the chosen region and uses only its own data, so there is nothing more to say about it.
+  return done(region.display_name, saved?.channel_id);
 }
 
 async function regionShow(deps: InteractionDeps, guildId: string): Promise<MessagePayload> {

@@ -188,8 +188,8 @@ describe("discord app against Postgres", { skip: url ? false : "TEST_DATABASE_UR
     assert.match(d.edits.at(-1)!.content!, /isn't a region I can report on/);
 
     await run(cmd("region", "set", [{ name: "region", type: 3, value: "si" }]));
-    // No fallback line: a report is always about the chosen region.
-    assert.equal(d.edits.at(-1)!.content, "Region set to Slovenia.");
+    // No fallback line: a report is always about the chosen region. No channel is set yet, so the reply says what is next.
+    assert.equal(d.edits.at(-1)!.content, "Region set to Slovenia.\nNext: /channel set to choose where reports are posted.");
     assert.equal((await row("test-i1"))!.region_id, "si");
 
     const textChannel = (id: string) => ({ channels: { [id]: { id, type: 0 } } });

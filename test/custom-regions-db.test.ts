@@ -267,7 +267,7 @@ describe("custom regions against Postgres", { skip: url ? false : "TEST_DATABASE
 
     const own = await complete(A, "set", "region", "seat");
     assert.deepEqual(own[0], { name: "Seattle Metro — this server", value: await regionId(A, "Seattle Metro") });
-    assert.equal(await say(A, "set", { region: own[0]!.value }), "Region set to Seattle Metro.");
+    assert.equal(await say(A, "set", { region: own[0]!.value }), "Region set to Seattle Metro.\nNext: /channel set to choose where reports are posted.");
     const show = await say(A, "show");
     assert.match(show, /^Region: Seattle Metro\nPlaces \(1\): Tacoma, Washington, United States\nChannel: /);
     assert.doesNotMatch(show, /Commander stats|not enough data|Reports currently show/);
@@ -293,7 +293,7 @@ describe("custom regions against Postgres", { skip: url ? false : "TEST_DATABASE
     // now reach the stat functions' floor, so Best results appears (and Rising commanders: they are all new
     // this month), still with no note and no other region.
     assert.equal(await say(A, "add", { place: "r:us-wa", region: "Seattle Metro" }), "Seattle Metro: added 1 place (2 of 25).\nAdded: Washington (United States)");
-    assert.equal(await say(A, "set", { region: "Seattle Metro" }), "Region set to Seattle Metro.");
+    assert.equal(await say(A, "set", { region: "Seattle Metro" }), "Region set to Seattle Metro.\nNext: /channel set to choose where reports are posted.");
     const full = (await run(A, "preview")).embeds!;
     assert.equal(full[0]!.title, "Seattle Metro — cEDH meta, March 2034");
     assert.deepEqual(names(full), ["Events — March", "Players", "Draw rate", "Largest event", "Most played", "Best results (adjusted PPG, 10+ entries)",

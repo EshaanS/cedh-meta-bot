@@ -152,6 +152,35 @@ get its commit with `git ls-remote https://github.com/actions/checkout refs/tags
 `setup-node`), and put the SHA and the version comment in `.github/workflows/refresh.yml`. `npm test` checks
 the file's security properties.
 
+## 9. Site pages and the Developer Portal
+
+The site has three pages: `/` (install and getting started), `/privacy` and `/terms`. Every page ends with the same
+footer, which links to Privacy, Terms and the contact address and carries the unofficial fan content notice that
+Wizards of the Coast's Fan Content Policy asks for.
+
+- The notice is one constant, `FAN_CONTENT_NOTICE` in `src/site/text.ts`, shown by `app/site-footer.tsx`. Its wording is
+  the policy's; don't reword or shorten it. Bot messages don't carry it.
+- The privacy and terms pages describe what the code does. When the stored data, the clean-up of departed servers or
+  the opt-out changes, change the page and `PAGES_UPDATED` in `src/site/text.ts`.
+- The contact address on all three pages is `CONTACT_EMAIL` on Vercel.
+
+### Developer Portal checklist (https://discord.com/developers/applications → Field Report)
+1. **General Information → Terms of Service URL:** `https://<your-app>.vercel.app/terms`
+2. **General Information → Privacy Policy URL:** `https://<your-app>.vercel.app/privacy`
+3. **General Information → Description** (it is also the bot's "About Me"). It should give the schedule as it is now
+   and claim no approval by anyone. Suggested text:
+
+   ```
+   Field Report posts a monthly cEDH meta report for the region your server chooses, on the 7th at 08:00 UTC.
+   Set it up with /channel set and /region set; /preview shows the latest report.
+   Unofficial fan content. Data provided by TopDeck.gg. Not affiliated with Wizards of the Coast, TopDeck.gg or cedhstats.org.
+   Privacy and terms: https://<your-app>.vercel.app
+   ```
+
+4. **Installation → Install Link:** keep it at None. The install link is the one on the site's home page, which asks
+   for View Channel, Send Messages and Embed Links only.
+5. If the application has a directory listing or tags, bring their text in line with the description.
+
 ## Custom regions
 A server admin can build a region from places and use it as the server's region. Needs migration 015; after
 deploying it, register the commands again (`npm run register-commands -- --guild <id>`) so Discord learns the
