@@ -42,7 +42,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "next": "16.4.3",
+    "next": "16.4.6",
     "postgres": "^3.4.9",
     "react": "19.3.1",
     "react-dom": "19.3.1",
