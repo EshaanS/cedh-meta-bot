@@ -4,7 +4,7 @@
 
 const MIN_SECRET_LENGTH = 3;
 
-/** DATABASE_URL, its password (raw and percent-decoded), and TOPDECK_API_KEY, when set. */
+/** DATABASE_URL, its password (raw and percent-decoded), TOPDECK_API_KEY, DISCORD_BOT_TOKEN and CRON_SECRET, when set. */
 function secrets(): string[] {
   const found: string[] = [];
   const url = process.env.DATABASE_URL;
@@ -25,14 +25,41 @@ function secrets(): string[] {
       }
     }
   }
-  const key = process.env.TOPDECK_API_KEY;
-  if (key) found.push(key);
+  for (const name of ["TOPDECK_API_KEY", "DISCORD_BOT_TOKEN", "CRON_SECRET"]) {
+    const value = process.env[name];
+    if (value) found.push(value);
+  }
   // Longest first, so a password inside the URL doesn't break redaction of the whole URL.
   return found.filter((s) => s.length >= MIN_SECRET_LENGTH).sort((a, b) => b.length - a.length);
 }
 
 export function redact(text: string): string {
   return secrets().reduce((t, s) => t.split(s).join("[redacted]"), text);
+}
+
+/**
+ * What the app logs about an error: its kind and where it happened, never what it said. An error's message,
+ * detail, query and parameters can quote a value a user typed (Postgres does: `value "…" is out of range`),
+ * so none of them is included. Kept: the error's name; for a database error its code, severity, table,
+ * constraint and routine; for a Discord error its HTTP status and code; and the first stack frames (file and
+ * line), with secrets redacted.
+ */
+export function describeError(err: unknown): string {
+  if (!(err instanceof Error)) return errorKind(err);
+  const frames = (err.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line)).slice(0, 8);
+  return redact([errorKind(err), ...frames].join("\n"));
+}
+
+/** The first line of describeError: the error's name and codes, e.g. "DiscordError code=50001 status=403". */
+export function errorKind(err: unknown): string {
+  if (!(err instanceof Error)) return "an error that is not an Error object";
+  const fields = err as unknown as Record<string, unknown>;
+  const parts = [(err.name || "Error").replace(/[^\w.:-]/g, "_").slice(0, 80)];
+  for (const key of ["code", "status", "severity", "table_name", "constraint_name", "routine"]) {
+    const value = fields[key];
+    if (typeof value === "string" || typeof value === "number") parts.push(`${key}=${String(value).replace(/[^\w.:-]/g, "_").slice(0, 80)}`);
+  }
+  return redact(parts.join(" "));
 }
 
 /** Prints `<script> failed:` and the redacted stack trace to stderr, then exits with code 1. */

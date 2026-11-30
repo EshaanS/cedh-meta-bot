@@ -9,6 +9,10 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import type { Sql } from "../scripts/lib/db";
+import { NO_LIMITS } from "../src/server/guard";
+
+/** What Discord sends with every interaction: the application it is for, and the member's permissions (32 is Manage Server). */
+const SENDER = { application_id: "1", member: { permissions: "32" } };
 import type { CronOptions, CronSummary } from "../src/server/cron";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -232,8 +236,8 @@ describe("cron schedule and data guard against Postgres", { skip: url ? false : 
     const { handleInteraction } = await import("../src/server/interactions");
     const say = async (now: string, name: string, sub?: string) => {
       const r = await handleInteraction(
-        { type: 2, token: "tok", guild_id: A, data: { name, options: sub ? [{ name: sub, type: 1 }] : undefined } },
-        { sql: () => sql, discord, appId: "1", allowlist: ALLOWED, now: () => new Date(now) },
+        { type: 2, token: "tok", ...SENDER, guild_id: A, data: { name, options: sub ? [{ name: sub, type: 1 }] : undefined } },
+        { sql: () => sql, discord, appId: "1", limits: NO_LIMITS, allowlist: ALLOWED, now: () => new Date(now) },
       );
       await r.background?.();
       return edits.at(-1)!.content!;

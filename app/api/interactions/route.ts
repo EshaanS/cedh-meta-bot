@@ -1,6 +1,6 @@
 // Discord interactions endpoint: verifies the Ed25519 signature, then dispatches. Deferred work runs in after().
 import { after } from "next/server";
-import { guildAllowlist, requireEnv } from "../../../src/server/config";
+import { guildAllowlist, isPaused, requireEnv } from "../../../src/server/config";
 import { discordClient } from "../../../src/server/discord";
 import { handleInteraction, type Interaction } from "../../../src/server/interactions";
 import { getSql } from "../../../src/server/sql";
@@ -26,6 +26,7 @@ export async function POST(request: Request): Promise<Response> {
     appId: requireEnv("DISCORD_APP_ID"),
     allowlist: guildAllowlist(),
     now: () => new Date(),
+    paused: isPaused(),
   });
   if (background) after(background);
   return Response.json(response);

@@ -9,6 +9,10 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Sql } from "../scripts/lib/db";
+import { NO_LIMITS } from "../src/server/guard";
+
+/** What Discord sends with every interaction: the application it is for, and the member's permissions (32 is Manage Server). */
+const SENDER = { application_id: "1", member: { permissions: "32" } };
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -30,12 +34,12 @@ describe("bulk add, bulk remove and radius places against Postgres", { skip: url
     createAppEmoji: async () => assert.fail("should not upload"),
     deleteAppEmoji: async () => assert.fail("should not delete"),
   };
-  const deps = () => ({ sql: () => sql, discord, appId: "1", allowlist: "all" as const, now: () => now });
+  const deps = () => ({ sql: () => sql, discord, appId: "1", limits: NO_LIMITS, allowlist: "all" as const, now: () => now });
   type Opt = { name: string; type: number; value: string | number; focused?: boolean };
   const opt = (name: string, value: string | number): Opt => ({ name, type: typeof value === "number" ? 4 : 3, value });
   const run = async (guild: string, name: string, sub?: string, options: Opt[] = []): Promise<Sent> => {
     const { handleInteraction } = await import("../src/server/interactions");
-    const r = await handleInteraction({ type: 2, token: "tok", guild_id: guild, data: { name, options: sub ? [{ name: sub, type: 1, options }] : undefined } }, deps());
+    const r = await handleInteraction({ type: 2, token: "tok", ...SENDER, guild_id: guild, data: { name, options: sub ? [{ name: sub, type: 1, options }] : undefined } }, deps());
     await r.background?.();
     return edits.at(-1)!;
   };
@@ -44,7 +48,7 @@ describe("bulk add, bulk remove and radius places against Postgres", { skip: url
   const complete = async (guild: string, sub: string, focused: string, typed: string, other: Record<string, string | number> = {}) => {
     const { handleInteraction } = await import("../src/server/interactions");
     const options: Opt[] = [...Object.entries(other).map(([name, value]) => opt(name, value)), { name: focused, type: 3, value: typed, focused: true }];
-    const r = await handleInteraction({ type: 4, token: "tok", guild_id: guild, data: { name: "region", options: [{ name: sub, type: 1, options }] } }, deps());
+    const r = await handleInteraction({ type: 4, token: "tok", ...SENDER, guild_id: guild, data: { name: "region", options: [{ name: sub, type: 1, options }] } }, deps());
     return (r.response as { data: { choices: { name: string; value: string }[] } }).data.choices;
   };
   /** The value Discord would send after picking the choice whose label matches. */

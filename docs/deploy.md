@@ -18,10 +18,11 @@ Nothing here posts outside your test server. The guild gate fails closed: with n
    | `DISCORD_APP_ID` | Application ID |
    | `DISCORD_PUBLIC_KEY` | Public Key (64 hex characters) |
    | `DISCORD_BOT_TOKEN` | bot token |
-   | `DATABASE_URL` | Supabase **transaction pooler** URI, port **6543**, plus `?sslmode=require` |
+   | `DATABASE_URL` | Supabase **transaction pooler** URI, port **6543**, plus `?sslmode=require`. After section 10 this is the `field_report_app` login, not the owner's |
    | `CRON_SECRET` | a long random string |
    | `ALLOWED_GUILD_IDS` | your test server's ID (right-click the server → Copy Server ID, with Developer Mode on) |
    | `CONTACT_EMAIL` | shown on the privacy page; players write here to ask not to be named, so set it before posting |
+   | `BOT_PAUSED` | leave unset. Set to `true` to pause the bot (section 10) |
 
 3. Deploy, then open `https://<your-app>.vercel.app/`. The page should show an "Add Field Report to a server" link.
 4. `vercel.json` schedules `/api/cron` daily at 08:00 UTC. Vercel sends `Authorization: Bearer $CRON_SECRET` itself. On the
@@ -61,7 +62,8 @@ curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-app>.vercel.app/api
 The second call posts once to your test channel. Run it again: `posted` is empty and nothing new appears.
 
 ## 7. Removal
-Kick the bot from the test server. The next cron run lists the bot's guilds and deletes that server's settings.
+Kick the bot from the test server. The next cron run, on any day of the month, lists the bot's servers and deletes
+that server's settings, custom regions and cooldown record (section 10, "Clean-up of departed servers").
 
 ## 8. Schedule and automatic refresh (migration 019)
 
@@ -84,7 +86,7 @@ the next run. Every refresh, by hand or by the workflow, is one row in `refresh_
    | name | value |
    |---|---|
    | `TOPDECK_API_KEY` | the TopDeck API key, as in your local `.env` |
-   | `DATABASE_URL` | the Supabase **session pooler** URI, port **5432**, as in your local `.env` (not Vercel's 6543 one) |
+   | `DATABASE_URL` | the Supabase **session pooler** URI, port **5432**, as in your local `.env` (not Vercel's 6543 one). After section 10 this is the `field_report_ingest` login, not the owner's |
    | `CRON_SECRET` | the same value as `CRON_SECRET` on Vercel |
    | `SITE_URL` | `https://<your-app>.vercel.app` (no path) |
 
@@ -131,8 +133,9 @@ the next run. Every refresh, by hand or by the workflow, is one row in `refresh_
   are tolerated (a successful refresh counts for 72 hours); after that nothing is posted.
 
 ### Pause it
-Actions → Refresh → the "…" menu → Disable workflow. Refreshes stop, and within 72 hours the cron stops
-posting (`data_not_ready`). Enable it again from the same menu.
+To stop the refresh only: Actions → Refresh → the "…" menu → Disable workflow. Refreshes stop, and within 72
+hours the cron stops posting (`data_not_ready`). Enable it again from the same menu. To stop the bot itself at
+once (commands and posts), use `BOT_PAUSED` (section 10); the refresh then keeps running.
 
 ### GitHub switches it off after 60 quiet days
 In a public repository GitHub disables scheduled workflows when the repository has had no activity for 60 days,
@@ -180,6 +183,178 @@ Wizards of the Coast's Fan Content Policy asks for.
 4. **Installation → Install Link:** keep it at None. The install link is the one on the site's home page, which asks
    for View Channel, Send Messages and Embed Links only.
 5. If the application has a directory listing or tags, bring their text in line with the description.
+
+### Developer Portal checklist for the public launch
+Do this when you open the gate, not before. The labels are the portal's as of late 2026; if one has moved, the
+setting is what matters.
+1. **Bot → Public Bot:** on. While it is off, only you can add the bot to a server.
+2. **Bot → Requires OAuth2 Code Grant:** off.
+3. **Bot → Privileged Gateway Intents:** all three off (Presence, Server Members, Message Content). The bot uses
+   no gateway connection at all.
+4. **Installation → Installation Contexts:** Guild Install only; User Install off. The commands are registered
+   for servers only (`contexts: [0]`, `integration_types: [0]`).
+5. **Installation → Install Link:** either stays at None, with the site's link as the only way in (as today), or
+   becomes the Discord Provided Link. If you use Discord's link, set **Default Install Settings → Guild Install**
+   to the scopes `bot` and `applications.commands` and the permissions View Channels, Send Messages and Embed
+   Links. That is the permission number **19456**, the same as in the site's link; nothing else is needed.
+6. **General Information:** the terms and privacy URLs and the description from the checklist above.
+7. Discord has required verification before a bot can be in more than 100 servers; the ceiling of 100 servers in
+   `LIMITS` keeps the bot under that. Check the current rule in the portal before raising the ceiling.
+
+## 10. Safety switches, limits and database roles (migrations 020, 021, 022)
+
+What stands between the bot and anyone who installs it. None of it opens the bot: the gate stays as it is until
+you change it.
+
+| what | how | takes effect |
+|---|---|---|
+| Gate | `ALLOWED_GUILD_IDS` (comma-separated server IDs); `ALLOW_ALL_GUILDS=true` opens it to every server | on redeploy |
+| Pause | `BOT_PAUSED=true` on Vercel | on redeploy |
+| Block one server | `npm run blocklist -- add <server id> --reason "..."` | within a minute, no deploy |
+| Limits | `LIMITS` in `src/server/config.ts` | on deploy |
+
+### Open and close the gate
+- **Closed (today):** only the servers in `ALLOWED_GUILD_IDS` get answers and posts. With neither variable set, nobody does.
+- **Open:** set `ALLOW_ALL_GUILDS` to exactly `true` and redeploy. `ALLOWED_GUILD_IDS` is then ignored.
+- **Close again:** delete `ALLOW_ALL_GUILDS` (or set it to anything else) and redeploy. Servers outside
+  `ALLOWED_GUILD_IDS` get "Field Report isn't open yet." and no posts; their settings stay in the database, and
+  come back to life if the gate opens again. Nothing is deleted by closing.
+- Environment variables are read when a deployment starts, so every change here needs a redeploy (Vercel →
+  Deployments → the latest → Redeploy).
+
+### Pause everything
+Set `BOT_PAUSED` to exactly `true` on Vercel and redeploy.
+- Every command answers "Field Report is paused. Please try again later." and does nothing.
+- The cron answers `"status": "paused"`: no posts and no clean-up of departed servers.
+- The data refresh on GitHub keeps running (it is not part of the bot) and prints `status paused` for its cron call.
+- Nothing is lost: posts that were due go out on the first cron run after you remove the variable and redeploy, as
+  long as a refresh succeeded within the last 72 hours.
+
+### Block a server
+```
+npm run blocklist -- add <server id> --reason "what happened"
+npm run blocklist -- list
+npm run blocklist -- remove <server id>
+```
+- Run it from your machine with the owner login (the local `.env`). The app's own database login can read the list
+  and cannot change it.
+- A blocked server's commands answer "Field Report isn't available in this server.", its autocomplete offers
+  nothing, and the cron posts nothing to it. This holds with the gate open or closed.
+- A running instance reads the list at most once a minute, so a new block or unblock is in force within a minute.
+  The cron reads it fresh on every run.
+- Blocking deletes nothing and does not make the bot leave the server. The server's settings stay, and removing
+  the block restores it as it was. The block itself is kept when the bot leaves the server, so adding the bot
+  again does not lift it.
+
+### Who can run commands
+Every command, `/preview` included, needs the member to have Administrator or Manage Server. The bot checks the
+permissions Discord sends with each command; it does not rely on the command's default permission, which a
+server's admins can change under Server Settings → Integrations. A member without the permission gets "You need
+the Manage Server permission to use Field Report commands." Commands sent to another application's ID or
+outside a server are refused.
+
+### Limits (all in `LIMITS`, `src/server/config.ts`)
+| limit | value | what the user sees |
+|---|---|---|
+| `/preview` | once per server per 30 seconds | "You can run /preview again in 18 seconds." |
+| `/region create`, `add`, `remove`, `delete` together | 30 per server per 10 minutes | "This server has changed its regions a lot in a short time. Try again in 7 minutes." |
+| servers with settings | 100 in total | "Field Report is at capacity right now. Please try again later." |
+| custom regions | 200 in total | the same |
+| text options | 100 characters; the typed list 1,500 | Discord refuses longer text; the bot answers "One of the values is too long…" |
+
+- The cooldowns are counted in the database (`guild_cooldowns`), because serverless instances share nothing else.
+- A server that already has settings is never affected by the ceiling on servers; only a new one is turned away.
+  The ceilings are deliberately low (one cron run posts to roughly 8 to 15 servers when each has its own region).
+  Raise them in `LIMITS` when the posting capacity allows it.
+- `/preview` keeps a region's data for 5 minutes per instance, so a repeated preview costs 3 queries. It is
+  loaded again at once after a data refresh, an opt-out or an edit to the region. The cron never uses this cache.
+- The option lengths are part of the command definitions: run `npm run register-commands -- --guild <id>` once
+  after deploying this.
+
+### Clean-up of departed servers
+The cron now looks for servers the bot has left on every run, before it checks the day of the month or the state
+of the data (before, it did so only from the 7th at 08:00 UTC and only with a fresh refresh). It deletes the
+server's settings, custom regions and cooldown record. It deletes nothing, and says so in its reply, when:
+- Discord's server list can't be read (`pruneError`);
+- the list is empty (`"pruneSkipped": "no_servers_listed"`): a wrong bot token looks like this;
+- at least 5 and more than half of the known servers are missing at once (`"pruneSkipped": "too_many_at_once"`,
+  with the number in `pruneHeld`). If that is real, raise `pruneMaxShare` for one deploy or delete by hand;
+- the bot is paused, or the call is a dry run.
+
+A post that Discord answers with "unknown guild" still deletes that server's data at once.
+
+### Database roles
+Until now Vercel and GitHub both held the owner's connection string. Migration 021 adds two logins that can do
+only what their job needs, and migration 022 takes away the privileges Supabase gives its API roles.
+
+| login | used by | may |
+|---|---|---|
+| `field_report_app` | Vercel | read what the stats, posts, commands and cron read; write server settings, custom regions and their places, and cooldowns. Cannot read `players` or `player_optouts` (names reach it only through the `player_names` view), cannot write any ingested data, the blocklist or `refresh_runs`, cannot change the schema. Statements stop after 20 seconds. |
+| `field_report_ingest` | the GitHub workflow | what the refresh steps need: tournaments, entries, players, the two Scryfall lists, standard regions, `refresh_runs`. Cannot see server settings, custom regions, cooldowns or the blocklist, cannot change the schema. |
+| `postgres` (owner) | your machine only | everything: `migrate`, `optout`, `blocklist`, `report`, `places`, `quality`, `db-check` |
+
+The full table is `scripts/lib/db-access.ts`; `npm run db-check` compares it with the database (read-only).
+
+Two things the roles can still do, because taking them away would mean changing rights that belong to every
+login on the server: create a temporary table (visible to its own session only), and change their own session
+settings, the 20-second timeout included. The timeout is a guard against a runaway query, not a security boundary.
+
+**Switch over, in this order.** Each step leaves the bot working, and until step 7 you can go back by putting the
+old value in place.
+
+1. `npm run migrate` (applies 020, 021 and 022), then `npm run db-check`. It should print
+   `OK: 18 tables and 5 views match scripts/lib/db-access.ts.` and `privileges on 0 tables and views` for anon,
+   authenticated and service_role. Do this before deploying the new code: the new code reads the two new tables.
+   If 022 fails (it touches roles Supabase manages), 020 and 021 are already applied and everything below still
+   works; `npm run migrate` can be run again once the cause is known.
+2. Deploy (merge to `main`). The app still uses the owner login. Then
+   `npm run register-commands -- --guild <test server id>`.
+3. Set the two passwords in the Supabase SQL editor. Use long random passwords made of letters and digits only,
+   so they need no escaping inside a URL, and a different one for each role:
+   ```sql
+   alter role field_report_app with password '<app password>';
+   alter role field_report_ingest with password '<ingest password>';
+   ```
+   Don't save the query as a snippet. The migrations never contain a password.
+4. Build the two connection strings from the ones in use today, changing only the user and the password.
+   - Vercel (transaction pooler, port 6543):
+     `postgresql://field_report_app.<project ref>:<app password>@<pooler host>:6543/postgres?sslmode=require`
+   - GitHub (session pooler, port 5432):
+     `postgresql://field_report_ingest.<project ref>:<ingest password>@<pooler host>:5432/postgres`, with the same
+     `?…` ending as today's secret, if it has one.
+
+   `<project ref>` and `<pooler host>` are the ones in today's strings (Supabase dashboard → Connect), where the
+   user reads `postgres.<project ref>`. Supabase's documentation gives `[role].[project ref]` as the user name for
+   a custom role through the pooler; **check it instead of trusting it**, from your machine (PowerShell), before
+   any secret changes:
+   ```
+   $env:DATABASE_URL = "<the Vercel string>"; npm run db-check; Remove-Item Env:DATABASE_URL
+   $env:DATABASE_URL = "<the GitHub string>"; npm run db-check; Remove-Item Env:DATABASE_URL
+   ```
+   Expect `Login: field_report_app` with `statement timeout 20s` and `read 18 tables and views, refused on 5`,
+   then `Login: field_report_ingest` with `read 12 tables and views, refused on 11`, each ending in `OK`. If the
+   login is refused ("Tenant or user not found", "password authentication failed"): wait a minute and try again
+   (the documentation does not say how fast a new role reaches the pooler); if it still fails, the user name
+   format is the thing to look at in the dashboard's Connect panel.
+5. Vercel: set `DATABASE_URL` to the app string (Production, and Preview if you use it) and redeploy. Check: the
+   dry run from section 6 answers with JSON and no `failed`; `/region show` and `/preview` work in the test
+   server; `/region create`, `/region add` and `/region delete` on a throwaway region work.
+6. GitHub: set the repository secret `DATABASE_URL` to the ingest string, then Actions → Refresh → Run workflow.
+   Check: the run is green, its last line reads `cron: HTTP 200, status …`, and
+   `select id, success, failed_step, finished_at from refresh_runs order by id desc limit 1` in the SQL editor
+   shows a successful run from now.
+7. Only now: Supabase dashboard → Database → Settings → reset the database password, and put the new owner
+   string in your local `.env`. From here on the owner login exists on your machine only. Check that the next
+   morning's workflow run and cron are fine: neither holds the owner login any more.
+
+**Roll back.** Before step 7: put the previous `DATABASE_URL` back on Vercel (and redeploy) or on GitHub. After
+step 7 the same, with the new owner string. The roles and policies can stay unused; they give access to no one
+without a password. Code: Vercel → Deployments → an earlier deployment → Promote (Instant Rollback); the earlier
+code runs on the migrated database, because the migrations only add tables, policies and grants.
+
+**A new table.** Add it to `scripts/lib/db-access.ts` with an entry for both roles (even "none"), and put the
+matching grants and policies in its migration. Without that both roles get nothing from it, and
+`test/roles-db.test.ts` and `npm run db-check` report it.
 
 ## Custom regions
 A server admin can build a region from places and use it as the server's region. Needs migration 015; after
@@ -323,6 +498,9 @@ keep names current, and honor privacy requests (`docs/permissions.md`).
 ## Going public (needs your explicit approval)
 0. Check that `CONTACT_EMAIL` is set in Vercel and that the install page shows it: it is how a player asks not
    to be named, which TopDeck's permission depends on.
+0. Section 10 is done: migrations 020 to 022 are applied, Vercel and GitHub run on their own database roles, the
+   owner password is rotated, and you have tried `BOT_PAUSED` and `npm run blocklist` once on the test server.
+   Go through "Developer Portal checklist for the public launch" in section 9.
 1. In Vercel, set `ALLOW_ALL_GUILDS=true`, or add servers to `ALLOWED_GUILD_IDS`, and redeploy.
 2. Run `npm run register-commands -- --global --confirm-global`. Global commands can take up to an hour to appear.
 3. Check that the Refresh workflow is enabled and ran this morning (`refresh_runs`, section 8). The cron posts

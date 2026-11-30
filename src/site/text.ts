@@ -19,7 +19,7 @@ export const TOPDECK_TERMS_URL = "https://topdeck.gg/developer-terms";
 export const CEDHSTATS_URL = "https://cedhstats.org/about";
 
 /** When the terms and privacy pages were last changed. */
-export const PAGES_UPDATED = "29 November 2026";
+export const PAGES_UPDATED = "30 November 2026";
 
 /** The address players and admins write to (CONTACT_EMAIL), or null while none is published. */
 export const contactEmail = (env: Record<string, string | undefined> = process.env): string | null => env.CONTACT_EMAIL?.trim() || null;

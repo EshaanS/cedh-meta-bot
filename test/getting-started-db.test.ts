@@ -6,6 +6,10 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Sql } from "../scripts/lib/db";
+import { NO_LIMITS } from "../src/server/guard";
+
+/** What Discord sends with every interaction: the application it is for, and the member's permissions (32 is Manage Server). */
+const SENDER = { application_id: "1", member: { permissions: "32" } };
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -28,8 +32,8 @@ describe("getting started in the commands, against Postgres", { skip: url ? fals
   const say = async (guild: string, name: string, sub?: string, options: Opt[] = [], resolved?: object) => {
     const { handleInteraction } = await import("../src/server/interactions");
     const r = await handleInteraction(
-      { type: 2, token: "tok", guild_id: guild, data: { name, options: sub ? [{ name: sub, type: 1, options }] : undefined, resolved } },
-      { sql: () => sql, discord, appId: "1", allowlist: new Set([NEW, READY]), now: () => new Date("2046-05-20T12:00:00Z") },
+      { type: 2, token: "tok", ...SENDER, guild_id: guild, data: { name, options: sub ? [{ name: sub, type: 1, options }] : undefined, resolved } },
+      { sql: () => sql, discord, appId: "1", limits: NO_LIMITS, allowlist: new Set([NEW, READY]), now: () => new Date("2046-05-20T12:00:00Z") },
     );
     await r.background?.();
     return replies.at(-1)!;

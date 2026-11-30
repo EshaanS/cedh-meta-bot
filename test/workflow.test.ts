@@ -121,3 +121,14 @@ test("workflow: the boundary file is the pinned one, checked against the hash th
   assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!)), String(order));
   assert.ok(existsSync(fileURLToPath(new URL("../scripts/refresh.ts", import.meta.url))));
 });
+
+test("workflow: it knows every status the cron can answer, the paused one included", () => {
+  const known = /const known = (\[[^\]]*\]);/.exec(raw);
+  assert.ok(known, "the list of known statuses");
+  const cron = readFileSync(fileURLToPath(new URL("../src/server/cron.ts", import.meta.url)), "utf8");
+  const statuses = /status: ((?:"[a-z_]+"(?: \| )?)+);/.exec(cron);
+  assert.ok(statuses, "the status type in cron.ts");
+  const declared = [...statuses[1]!.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!);
+  assert.deepEqual([...(JSON.parse(known[1]!) as string[])].sort(), [...declared].sort());
+  assert.ok(declared.includes("paused"));
+});

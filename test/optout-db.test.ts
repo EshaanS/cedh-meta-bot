@@ -12,6 +12,10 @@ import { spawnSync } from "node:child_process";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Sql } from "../scripts/lib/db";
+import { NO_LIMITS } from "../src/server/guard";
+
+/** What Discord sends with every interaction: the application it is for, and the member's permissions (32 is Manage Server). */
+const SENDER = { application_id: "1", member: { permissions: "32" } };
 import type { MonthWindow } from "../scripts/lib/topdeck";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -102,8 +106,8 @@ describe("opt-out end to end against Postgres", { skip: url ? false : "TEST_DATA
     const post = composePost(data);
 
     const r = await handleInteraction(
-      { type: 2, token: "tok", guild_id: GUILD, data: { name: "preview" } },
-      { sql: () => sql, discord, appId: "1", allowlist: new Set([GUILD]), now: () => now },
+      { type: 2, token: "tok", ...SENDER, guild_id: GUILD, data: { name: "preview" } },
+      { sql: () => sql, discord, appId: "1", limits: NO_LIMITS, allowlist: new Set([GUILD]), now: () => now },
     );
     await r.background?.();
     const preview = edits.at(-1)!;

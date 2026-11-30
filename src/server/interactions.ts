@@ -1,11 +1,18 @@
 // Discord interaction handling: PING, autocomplete (regions, places, a server's custom regions), and the admin
 // slash commands. Commands that touch the database are deferred (ephemeral); the work runs afterwards and edits
 // the reply.
+//
+// Nothing here trusts Discord's default command permissions, which a server's admins can change: every
+// interaction is checked for our application id, a server (not a DM), the pause switch, the gate, and that the
+// member who sent it has Administrator or Manage Server. The blocklist, the cooldowns and the ceilings need the
+// database, so they run after the deferred reply. Logs carry error kinds and ids, never what a user typed.
 import type { Sql } from "../../scripts/lib/db";
-import { redact } from "../../scripts/lib/errors";
-import { composePost, loadPostData, POST_CONFIG } from "../../scripts/lib/post";
+import { describeError } from "../../scripts/lib/errors";
+import { composePost, POST_CONFIG } from "../../scripts/lib/post";
 import { loadColorEmoji } from "./color-emoji";
-import { isGuildAllowed, isPostTime, monthName, postDateText, postHourText, previousMonth } from "./config";
+import { isGuildAllowed, isPostTime, monthName, postDateText, postHourText, previousMonth, type Limits } from "./config";
+import { canManageServer, CapacityError, hasRoomForServer, isBlocked, limitsWith, REPLIES, saveGuildSetting, takeSlot, waitText } from "./guard";
+import { cachedPostData } from "./post-cache";
 import {
   addPlaces, centerOptions, createRegion, deleteRegion, findGuildRegion, fold, listGuildRegions, matchCenters, matchPlaces, placeOptions,
   REGION_CONFIG, RegionError, regionPlaces, removePlaces, resolveAddRequest, targetRegion, type GuildRegion,
@@ -28,7 +35,11 @@ type Option = { name: string; type: number; value?: string | number | boolean; f
 export type Interaction = {
   type: number;
   token: string;
+  /** The application the interaction was sent to. Anything but ours is refused. */
+  application_id?: string;
   guild_id?: string;
+  /** The member who sent it, with their permissions in the channel as Discord computed them (a decimal bit set). */
+  member?: { permissions?: string };
   data?: { name: string; options?: Option[]; resolved?: { channels?: Record<string, { id: string; type: number }> } };
 };
 export type InteractionDeps = {
@@ -37,6 +48,10 @@ export type InteractionDeps = {
   appId: string;
   allowlist: Set<string> | "all";
   now: () => Date;
+  /** BOT_PAUSED: every command answers that Field Report is paused. */
+  paused?: boolean;
+  /** Overrides of LIMITS (config.ts); tests use it. */
+  limits?: Partial<Limits>;
 };
 export type InteractionResult = { response: unknown; background?: () => Promise<void> };
 type Choice = { name: string; value: string };
@@ -91,7 +106,7 @@ async function autocomplete(deps: InteractionDeps, i: Interaction, guildId: stri
   if (i.data?.name !== "region" || !sub || !focused) return [];
   const sql = deps.sql();
   const now = deps.now().getTime();
-  const typed = String(focused.value ?? "");
+  const typed = String(focused.value ?? "").slice(0, limitsWith(deps.limits).optionMax);
 
   if (sub.name === "set") {
     // The server's own regions first, then the standard ones.
@@ -134,6 +149,7 @@ export const NEXT_CHANNEL_HINT = "Next: /channel set to choose where reports are
 
 async function regionSet(deps: InteractionDeps, guildId: string, value: unknown): Promise<MessagePayload> {
   const sql = deps.sql();
+  const { maxServers } = limitsWith(deps.limits);
   // The reply says the region is set, and points to /channel set while the server has no channel yet.
   const done = (name: string, channelId: string | null | undefined) => reply(`Region set to ${name}.${channelId ? "" : `\n${NEXT_CHANNEL_HINT}`}`);
 
@@ -142,23 +158,15 @@ async function regionSet(deps: InteractionDeps, guildId: string, value: unknown)
   const own = await findGuildRegion(sql, guildId, typed.endsWith(OWN_SUFFIX) ? typed.slice(0, -OWN_SUFFIX.length) : typed);
   if (own) {
     if (own.places === 0) return reply(`${own.name} has no places yet. Add some with /region add, then run /region set again.`);
-    const [saved] = await sql<{ channel_id: string | null }[]>`
-      insert into guild_configs (guild_id, region_id) values (${guildId}, ${own.id})
-      on conflict (guild_id) do update set region_id = excluded.region_id, updated_at = now()
-      returning channel_id`;
-    return done(own.name, saved?.channel_id);
+    return done(own.name, await saveGuildSetting(sql, guildId, { region_id: own.id }, maxServers));
   }
 
   const id = typed.toLowerCase();
   const [region] = await sql<{ id: string; display_name: string }[]>`
     select id, region_label(id) as display_name from regions where id = ${id} and selectable and owner_guild_id is null`;
   if (!region) return reply("That isn't a region I can report on. Start typing and pick one from the list.");
-  const [saved] = await sql<{ channel_id: string | null }[]>`
-    insert into guild_configs (guild_id, region_id) values (${guildId}, ${region.id})
-    on conflict (guild_id) do update set region_id = excluded.region_id, updated_at = now()
-    returning channel_id`;
   // A report is always about the chosen region and uses only its own data, so there is nothing more to say about it.
-  return done(region.display_name, saved?.channel_id);
+  return done(region.display_name, await saveGuildSetting(sql, guildId, { region_id: region.id }, maxServers));
 }
 
 async function regionShow(deps: InteractionDeps, guildId: string): Promise<MessagePayload> {
@@ -193,7 +201,7 @@ async function regionShow(deps: InteractionDeps, guildId: string): Promise<Messa
 // ---------- custom regions ----------
 
 async function regionCreate(deps: InteractionDeps, guildId: string, name: unknown): Promise<MessagePayload> {
-  const region = await createRegion(deps.sql(), guildId, name);
+  const region = await createRegion(deps.sql(), guildId, name, limitsWith(deps.limits).maxCustomRegions);
   return reply(`Created ${region.name}. Add places with /region add, then choose it with /region set.`);
 }
 
@@ -254,6 +262,9 @@ async function channelSet(deps: InteractionDeps, i: Interaction, guildId: string
   const channelId = String(value ?? "");
   const channel = i.data?.resolved?.channels?.[channelId];
   if (!channel || ![0, 5].includes(channel.type)) return reply("Pick a text or announcement channel.");
+  const { maxServers } = limitsWith(deps.limits);
+  // Checked before the confirmation message is posted, so a full installation never posts and then refuses.
+  if (!(await hasRoomForServer(deps.sql(), guildId, maxServers))) throw new CapacityError();
   try {
     await deps.discord.createMessage(channelId, {
       content: "Field Report will post the monthly cEDH meta report in this channel.",
@@ -264,18 +275,20 @@ async function channelSet(deps: InteractionDeps, i: Interaction, guildId: string
     }
     throw err;
   }
-  await deps.sql()`
-    insert into guild_configs (guild_id, channel_id) values (${guildId}, ${channelId})
-    on conflict (guild_id) do update set channel_id = excluded.channel_id, updated_at = now()`;
+  await saveGuildSetting(deps.sql(), guildId, { channel_id: channelId }, maxServers);
   return reply(`Reports will be posted in <#${channelId}>. I sent a confirmation message there.`);
 }
 
 async function preview(deps: InteractionDeps, guildId: string): Promise<MessagePayload> {
   const sql = deps.sql();
   const now = deps.now();
+  const limits = limitsWith(deps.limits);
+  const wait = await takeSlot(sql, guildId, "preview", now, 1, limits.previewCooldownSeconds);
+  if (wait !== null) return reply(`You can run /preview again in ${waitText(wait)}.`);
   const [cfg] = await sql<{ region_id: string }[]>`select region_id from guild_configs where guild_id = ${guildId}`;
   const month = previousMonth(now);
-  const data = await loadPostData(sql, cfg?.region_id ?? "global", month);
+  // A repeated preview reuses the region's data for a few minutes (post-cache.ts); the cron never does.
+  const { data } = await cachedPostData(sql, cfg?.region_id ?? "global", month, now.getTime(), { ttlSeconds: limits.postCacheSeconds, maxEntries: limits.postCacheEntries });
   const { embeds } = composePost(data, POST_CONFIG, { colorEmoji: await loadColorEmoji(deps.discord, deps.appId) });
   const lines = [`Preview of the ${monthName(month)} report (only you can see this).`];
   if (!isPostTime(now)) {
@@ -286,25 +299,57 @@ async function preview(deps: InteractionDeps, guildId: string): Promise<MessageP
 
 // ---------- dispatch ----------
 
+/** The first option value that is not a plain value or is longer than allowed, anywhere in the command; or null. */
+function oversizedOption(options: Option[] | undefined, limits: Limits, depth = 0): string | null {
+  if (!options) return null;
+  if (options.length > 25 || depth > 2) return "options";
+  for (const o of options) {
+    if (o.options) {
+      const inner = oversizedOption(o.options, limits, depth + 1);
+      if (inner) return inner;
+    }
+    if (o.value === undefined) continue;
+    if (!["string", "number", "boolean"].includes(typeof o.value)) return String(o.name).slice(0, 32);
+    if (typeof o.value === "string" && o.value.length > (o.name === "list" ? limits.listMax : limits.optionMax)) return String(o.name).slice(0, 32);
+  }
+  return null;
+}
+
+/** Subcommands of /region that change a server's regions; together they share one rate limit. */
+const REGION_CHANGES = new Set(["create", "add", "remove", "delete"]);
+/** Every subcommand name this app has; a log line names one of these or "?", never text from the payload. */
+const REGION_SUBCOMMANDS = new Set(["set", "show", "create", "add", "remove", "delete", "list"]);
+
 export async function handleInteraction(i: Interaction, deps: InteractionDeps): Promise<InteractionResult> {
   if (i.type === PING) return { response: { type: RESPONSE_PONG } };
 
+  const limits = limitsWith(deps.limits);
+  // Checks that need no database, in this order: the first that fails decides the answer. The member's
+  // permissions come from the signed payload, not from the command's default permission, which admins can change.
+  const refusal =
+    i.application_id !== deps.appId ? REPLIES.unsupported
+    : !i.guild_id ? REPLIES.serversOnly
+    : deps.paused ? REPLIES.paused
+    : !isGuildAllowed(deps.allowlist, i.guild_id) ? REPLIES.notOpen
+    : !canManageServer(i.member?.permissions) ? REPLIES.needsManageServer
+    : null;
+
   if (i.type === AUTOCOMPLETE) {
     let choices: Choice[] = [];
-    if (i.guild_id && isGuildAllowed(deps.allowlist, i.guild_id)) {
+    if (!refusal && i.guild_id && !oversizedOption(i.data?.options, limits)) {
       try {
-        choices = await autocomplete(deps, i, i.guild_id);
+        if (!(await isBlocked(deps.sql(), i.guild_id, deps.now().getTime(), limits.blocklistCacheSeconds))) choices = await autocomplete(deps, i, i.guild_id);
       } catch (err) {
-        // Autocomplete has 3 seconds and no way to show an error: log it and offer nothing.
-        console.error(redact(err instanceof Error ? (err.stack ?? err.message) : String(err)));
+        // Autocomplete has 3 seconds and no way to show an error: log what kind of error it was and offer nothing.
+        console.error(`autocomplete failed: ${describeError(err)}`);
       }
     }
     return { response: { type: RESPONSE_AUTOCOMPLETE, data: { choices } } };
   }
 
-  if (i.type !== APPLICATION_COMMAND || !i.data) return { response: ephemeral("Unsupported interaction.") };
-  if (!i.guild_id) return { response: ephemeral("Field Report commands work in servers only.") };
-  if (!isGuildAllowed(deps.allowlist, i.guild_id)) return { response: ephemeral("Field Report isn't open yet.") };
+  if (i.type !== APPLICATION_COMMAND || !i.data) return { response: ephemeral(REPLIES.unsupported) };
+  if (refusal || !i.guild_id) return { response: ephemeral(refusal ?? REPLIES.serversOnly) };
+  if (oversizedOption(i.data.options, limits)) return { response: ephemeral(REPLIES.tooLong) };
 
   const guildId = i.guild_id;
   const sub = subcommand(i);
@@ -323,19 +368,37 @@ export async function handleInteraction(i: Interaction, deps: InteractionDeps): 
   if (!work) return { response: ephemeral("Unknown command.") };
 
   const run = work;
+  const changesRegions = i.data.name === "region" && REGION_CHANGES.has(sub?.name ?? "");
+  /** The checks that need the database, then the command. */
+  const answer = async (): Promise<MessagePayload> => {
+    const sql = deps.sql();
+    const now = deps.now();
+    if (await isBlocked(sql, guildId, now.getTime(), limits.blocklistCacheSeconds)) return reply(REPLIES.blocked);
+    if (changesRegions) {
+      const wait = await takeSlot(sql, guildId, "region_change", now, limits.regionChangesPerWindow, limits.regionChangeWindowSeconds);
+      if (wait !== null) return reply(`This server has changed its regions a lot in a short time. Try again in ${waitText(wait)}.`);
+    }
+    return run();
+  };
   return {
     response: { type: RESPONSE_DEFERRED, data: { flags: EPHEMERAL } },
     background: async () => {
       try {
-        await deps.discord.editOriginal(deps.appId, i.token, await run());
+        await deps.discord.editOriginal(deps.appId, i.token, await answer());
       } catch (err) {
         // A RegionError is a message for the admin (a limit, a name clash, a place that isn't in the data).
         if (err instanceof RegionError) {
           await deps.discord.editOriginal(deps.appId, i.token, reply(err.message)).catch(() => {});
           return;
         }
-        console.error(redact(err instanceof Error ? (err.stack ?? err.message) : String(err)));
-        await deps.discord.editOriginal(deps.appId, i.token, reply("Something went wrong. Please try again later.")).catch(() => {});
+        if (err instanceof CapacityError) {
+          await deps.discord.editOriginal(deps.appId, i.token, reply(REPLIES.atCapacity)).catch(() => {});
+          return;
+        }
+        // The reply is generic. The log says which command failed and what kind of error it was, never what it
+        // said: an error's message can quote a value the user typed.
+        console.error(`command ${i.data?.name === "region" || i.data?.name === "channel" ? `${i.data.name} ${REGION_SUBCOMMANDS.has(sub?.name ?? "") ? sub?.name : "?"}` : i.data?.name === "preview" ? "preview" : "?"} failed in server ${/^\d{1,22}$/.test(guildId) ? guildId : "?"}: ${describeError(err)}`);
+        await deps.discord.editOriginal(deps.appId, i.token, reply(REPLIES.failed)).catch(() => {});
       }
     },
   };

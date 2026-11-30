@@ -3,6 +3,10 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Sql } from "../scripts/lib/db";
+import { NO_LIMITS } from "../src/server/guard";
+
+/** What Discord sends with every interaction: the application it is for, and the member's permissions (32 is Manage Server). */
+const SENDER = { application_id: "1", member: { permissions: "32" } };
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -167,7 +171,7 @@ describe("discord app against Postgres", { skip: url ? false : "TEST_DATABASE_UR
     const { handleInteraction } = await import("../src/server/interactions");
     await resetTestRows();
     const d = await fakeDiscord({ failChannels: { "chan-noperm": { status: 403, code: 50013 } } });
-    const deps = { sql: () => sql, discord: d.client, appId: "1", allowlist: new Set(["test-i1"]), now: () => now };
+    const deps = { sql: () => sql, discord: d.client, appId: "1", limits: NO_LIMITS, allowlist: new Set(["test-i1"]), now: () => now };
     const run = async (i: Parameters<typeof handleInteraction>[0]) => {
       const r = await handleInteraction(i, deps);
       await r.background?.();
@@ -176,11 +180,12 @@ describe("discord app against Postgres", { skip: url ? false : "TEST_DATABASE_UR
     const cmd = (name: string, sub?: string, options?: { name: string; type: number; value: string }[], resolved?: object) => ({
       type: 2,
       token: "tok",
+      ...SENDER,
       guild_id: "test-i1",
       data: { name, options: sub ? [{ name: sub, type: 1, options }] : undefined, resolved },
     });
 
-    const ac = await run({ type: 4, token: "tok", guild_id: "test-i1", data: { name: "region", options: [{ name: "set", type: 1, options: [{ name: "region", type: 3, value: "catal", focused: true }] }] } });
+    const ac = await run({ type: 4, token: "tok", ...SENDER, guild_id: "test-i1", data: { name: "region", options: [{ name: "set", type: 1, options: [{ name: "region", type: 3, value: "catal", focused: true }] }] } });
     const choices = (ac.response as { data: { choices: { name: string; value: string }[] } }).data.choices;
     assert.ok(choices.some((c) => c.value === "es-cataluna" && c.name === "Cataluña (Spain)"), JSON.stringify(choices));
 

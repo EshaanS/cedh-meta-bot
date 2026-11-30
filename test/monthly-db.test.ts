@@ -6,6 +6,10 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Sql } from "../scripts/lib/db";
+import { NO_LIMITS } from "../src/server/guard";
+
+/** What Discord sends with every interaction: the application it is for, and the member's permissions (32 is Manage Server). */
+const SENDER = { application_id: "77", member: { permissions: "32" } };
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -162,8 +166,8 @@ describe("monthly post against Postgres", { skip: url ? false : "TEST_DATABASE_U
       // /preview, 20 September 2038: the August report for a server with no settings, which is Global.
       const now = new Date(Date.UTC(2038, 8, 20));
       const r = await handleInteraction(
-        { type: 2, token: "tok", guild_id: GUILD, data: { name: "preview" } },
-        { sql: () => sql, discord, appId: "77", allowlist: new Set([GUILD]), now: () => now },
+        { type: 2, token: "tok", ...SENDER, guild_id: GUILD, data: { name: "preview" } },
+        { sql: () => sql, discord, appId: "77", limits: NO_LIMITS, allowlist: new Set([GUILD]), now: () => now },
       );
       await r.background?.();
       assert.deepEqual(mostPlayed(edits.at(-1)!.embeds!).slice(0, 3), expected);
@@ -177,7 +181,7 @@ describe("monthly post against Postgres", { skip: url ? false : "TEST_DATABASE_U
       for (let attempt = 0; attempt < 3 && sent.length === 0; attempt++) {
         await sql`insert into guild_configs (guild_id, region_id, channel_id) values (${GUILD}, 'global', 'mo-chan') on conflict (guild_id) do nothing`;
         const summary = await runCron({ sql, discord, allowlist: new Set([GUILD]), now, appId: "77" }, { monthOverride: AUGUST });
-        assert.match(summary.pruneError ?? "", /not listed in this test/);
+        assert.equal(summary.pruneError, "Error");
         assert.deepEqual(summary.failed, []);
       }
       assert.equal(sent.length, 1);

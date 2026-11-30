@@ -12,6 +12,9 @@ import {
   type AddOutcome, type Candidate, type Lookup, type RemoveOutcome,
 } from "./place-matching";
 
+import { LIMITS } from "./config";
+import { CapacityError, lockCapacity } from "./guard";
+
 export const REGION_CONFIG = {
   /** Custom regions one server may have. */
   maxRegionsPerGuild: 5,
@@ -267,7 +270,11 @@ export async function regionPlaces(sql: Sql, regionId: string): Promise<RegionPl
 /** Serializes changes to one server's regions, so two commands at once can't pass a limit together. */
 const lockGuild = (tx: Sql, guildId: string) => tx`select pg_advisory_xact_lock(hashtext(${`field-report-regions:${guildId}`}))`;
 
-export async function createRegion(sql: Sql, guildId: string, rawName: unknown): Promise<GuildRegion> {
+/**
+ * Creates a custom region for a server. `maxCustomRegions` is the ceiling on custom regions across all servers
+ * (LIMITS.maxCustomRegions); past it the caller answers "at capacity".
+ */
+export async function createRegion(sql: Sql, guildId: string, rawName: unknown, maxCustomRegions: number = LIMITS.maxCustomRegions): Promise<GuildRegion> {
   const name = cleanRegionName(rawName);
   return sql.begin(async (t) => {
     const tx = t as unknown as Sql;
@@ -284,6 +291,10 @@ export async function createRegion(sql: Sql, guildId: string, rawName: unknown):
         and (id = lower(${name}) or (selectable and (lower(display_name) = lower(${name}) or lower(region_label(id)) = lower(${name}))))
       limit 1`;
     if (taken) throw new RegionError(`${taken.label} is already a standard region. Pick a different name.`);
+    // Last, so a request that would be refused anyway never waits on other servers.
+    await lockCapacity(tx);
+    const [total] = await tx<{ n: number }[]>`select count(*)::int as n from regions where owner_guild_id is not null`;
+    if ((total?.n ?? 0) >= maxCustomRegions) throw new CapacityError();
     const id = `g:${guildId}:${randomBytes(4).toString("hex")}`;
     await tx`
       insert into regions (id, display_name, type, source, selectable, owner_guild_id)
@@ -350,7 +361,9 @@ type Center = { lat: number; lng: number; countryCode: string; admin1Code: strin
 
 /** A center by the id an autocomplete choice carries, read fresh from the database; null when it doesn't exist. */
 async function resolveCenter(sql: Sql, value: string): Promise<Center | null> {
-  if (value.startsWith("n:") && /^\d+$/.test(value.slice(2))) {
+  // At most 18 digits: a longer number does not fit Postgres's bigint, and the cast would fail with an error
+  // that quotes what was typed.
+  if (value.startsWith("n:") && /^\d{1,18}$/.test(value.slice(2))) {
     const [p] = await sql<{ name: string; admin1_name: string | null; admin1_code: string | null; country_code: string; country_name: string | null; lat: number; lng: number }[]>`
       select p.name, p.admin1_name, p.admin1_code, p.country_code, p.lat, p.lng,
              coalesce((select r.display_name from regions r where r.id = lower(p.country_code) and r.type = 'country'), p.country_name) as country_name
@@ -602,7 +615,11 @@ export async function removePlaces(sql: Sql, guildId: string, region: GuildRegio
     } else take([asResolved(v, lookup(v))]);
   }
   const text = String(list ?? "").trim();
-  if (text) take(resolveList(text, lookup, (token) => codes.has(norm(token)), (t) => candidates.filter((c) => norm(c.label) === norm(t)).length === 1));
+  if (text) {
+    const resolved = resolveList(text, lookup, (token) => codes.has(norm(token)), (t) => candidates.filter((c) => norm(c.label) === norm(t)).length === 1);
+    take(resolved.slice(0, REGION_CONFIG.listItemsMax));
+    if (resolved.length > REGION_CONFIG.listItemsMax) outcome.unread = resolved.length - REGION_CONFIG.listItemsMax;
+  }
 
   const chosen = members.filter((m) => ids.has(m.id));
   if (chosen.length > 0) {
@@ -628,11 +645,15 @@ export async function deleteRegion(sql: Sql, guildId: string, region: GuildRegio
   }) as Promise<boolean>;
 }
 
-/** Removes everything the given servers own: their config first (it references regions), then their regions. */
+/**
+ * Removes everything the given servers own: their config first (it references regions), then their regions,
+ * then their cooldown records. A blocklist entry is not the server's own data and stays.
+ */
 export async function deleteGuildData(sql: Sql, guildIds: string[]): Promise<void> {
   if (guildIds.length === 0) return;
   await sql.begin(async (t) => {
     const tx = t as unknown as Sql;
+    await tx`delete from guild_cooldowns where guild_id = any(${tx.array(guildIds, 1009)}::text[])`;
     await tx`delete from guild_configs where guild_id = any(${tx.array(guildIds, 1009)}::text[])`;
     await tx`delete from regions where owner_guild_id = any(${tx.array(guildIds, 1009)}::text[])`;
   });

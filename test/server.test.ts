@@ -7,6 +7,10 @@ import { guildAllowlist, isGuildAllowed, previousMonth } from "../src/server/con
 import type { DiscordClient } from "../src/server/discord";
 import { handleInteraction, matchRegions, type InteractionDeps } from "../src/server/interactions";
 import { verifyDiscordRequest } from "../src/server/verify";
+import { NO_LIMITS } from "../src/server/guard";
+
+/** What Discord sends with every interaction: the application it is for, and the member's permissions (32 is Manage Server). */
+const SENDER = { application_id: "1", member: { permissions: "32" } };
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const PUBLIC_HEX = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("hex");
@@ -55,6 +59,7 @@ const deps = (allowlist: Set<string> | "all"): InteractionDeps => ({
   sql: () => assert.fail("should not query"),
   discord: noDiscord,
   appId: "1",
+  limits: NO_LIMITS,
   allowlist,
   now: () => new Date(Date.UTC(2026, 10, 8)),
 });
@@ -64,7 +69,7 @@ test("interactions: PING gets PONG", async () => {
 });
 
 test("interactions: commands outside the allowlist get an ephemeral 'not open yet'", async () => {
-  const r = await handleInteraction({ type: 2, token: "t", guild_id: "999", data: { name: "preview" } }, deps(new Set(["123"])));
+  const r = await handleInteraction({ type: 2, token: "t", ...SENDER, guild_id: "999", data: { name: "preview" } }, deps(new Set(["123"])));
   const res = r.response as { type: number; data: { content: string; flags: number } };
   assert.equal(res.type, 4);
   assert.equal(res.data.flags, 64);
@@ -74,17 +79,17 @@ test("interactions: commands outside the allowlist get an ephemeral 'not open ye
 });
 
 test("interactions: commands without a guild are refused", async () => {
-  const r = await handleInteraction({ type: 2, token: "t", data: { name: "preview" } }, deps("all"));
+  const r = await handleInteraction({ type: 2, token: "t", ...SENDER, data: { name: "preview" } }, deps("all"));
   assert.match((r.response as { data: { content: string } }).data.content, /servers only/);
 });
 
 test("interactions: autocomplete outside the allowlist returns no choices", async () => {
-  const r = await handleInteraction({ type: 4, token: "t", guild_id: "999", data: { name: "region" } }, deps(new Set()));
+  const r = await handleInteraction({ type: 4, token: "t", ...SENDER, guild_id: "999", data: { name: "region" } }, deps(new Set()));
   assert.deepEqual(r.response, { type: 8, data: { choices: [] } });
 });
 
 test("interactions: allowed commands are deferred ephemerally with background work", async () => {
-  const r = await handleInteraction({ type: 2, token: "t", guild_id: "123", data: { name: "preview" } }, deps(new Set(["123"])));
+  const r = await handleInteraction({ type: 2, token: "t", ...SENDER, guild_id: "123", data: { name: "preview" } }, deps(new Set(["123"])));
   assert.deepEqual(r.response, { type: 5, data: { flags: 64 } });
   assert.equal(typeof r.background, "function");
 });

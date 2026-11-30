@@ -153,13 +153,20 @@ test("privacy page: what is stored, how removal and the opt-out work, and no coo
     // Servers
     "the server's ID, the ID of the channel chosen for reports, the chosen region, and the last month a report was posted",
     "when those settings were created and last changed",
+    "a count of how often the server recently used the commands that have a limit (previewing a report, and changing custom regions), with the time the count started. It says nothing about who ran them.",
     "areas around a city (the city chosen as the center, its coordinates and a distance in kilometres)",
     "is not visible to any other server",
     "no user IDs, no names, no messages, and no record of who ran a command",
     "The bot does not read messages.",
-    // Removal, as the cron does it: daily, but only from the post day and hour and only on a working refresh.
-    "A job that runs every day does this, but it only looks for servers the bot has left from the 7th of each month at 08:00 UTC onward, and only while our daily data refresh is working.",
-    "within about a day when the bot is removed on or after the 7th, on the 7th when it is removed in the first 6 days of a month, and later if the refresh is failing",
+    "with each command Discord tells the bot which permissions the member has, and the bot checks them and does not keep them",
+    // Removal, as the cron does it: on every daily run, whatever the day of the month and the state of the data,
+    // except when the server list can't be trusted or the bot is paused.
+    "that server's settings, custom regions and command counts are deleted automatically",
+    "A job that runs every day looks for servers the bot is no longer in and deletes what we hold for them, so this happens within about a day.",
+    "when Discord's list of servers can't be read, when that list is empty, or is missing at least 5 and more than 50% of the servers we know at once (then nothing is deleted until it looks right again), or while the bot is paused",
+    // A block is kept.
+    "If we block a server from using the bot, we keep that server's ID, the date and a short note of the reason.",
+    "This record is kept after the bot is removed from the server",
     // Players
     "their TopDeck player ID and display name",
     "their result in each event: the win, draw and loss counts and the commander they registered",
@@ -176,10 +183,13 @@ test("privacy page: what is stored, how removal and the opt-out work, and no coo
     "Emails sent to the contact address are used only to answer the sender.",
     // The site
     "This site sets no cookies and runs no analytics.",
+    "When a command fails, the log records which command it was, the server's ID and the kind of error. It does not record who ran the command or anything they typed.",
     "It holds nothing about servers or people.",
     "The database is hosted by Supabase, the site and the bot by Vercel, and the daily data refresh runs on GitHub Actions.",
   ]) assert.ok(text.includes(said), said);
   assert.ok(!/the next time the monthly report job runs|we store only the TopDeck player ID/i.test(text), "the two statements that were inaccurate are gone");
+  // What was true until the clean-up moved ahead of the cron's gates (it used to wait for the post day and a working refresh).
+  assert.ok(!/only looks for servers the bot has left from|later if the refresh is failing|in the first 6 days of a month/i.test(text), "the old deletion timing is gone");
   assert.ok(links(html(Privacy)).includes("/terms"));
 });
 

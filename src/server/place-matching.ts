@@ -168,7 +168,8 @@ export type AddOutcome = {
 };
 export const emptyAddOutcome = (): AddOutcome => ({ added: [], present: [], ambiguous: [], split: [], notFound: [], invalid: [], full: [] });
 
-export type RemoveOutcome = { removed: string[]; ambiguous: { input: string; options: string[] }[]; notFound: string[] };
+/** `unread`: how many items of a typed list were past the limit and not read. */
+export type RemoveOutcome = { removed: string[]; ambiguous: { input: string; options: string[] }[]; notFound: string[]; unread?: number };
 
 const SHOWN = 12;
 const REPLY_MAX = 1900;
@@ -224,6 +225,7 @@ export function removeSummary(region: string, o: RemoveOutcome, left: number): s
     for (const a of o.ambiguous.slice(0, SHOWN)) lines.push(`• ${quote(a.input)} could be ${orList(a.options)}.`);
   }
   if (o.notFound.length) lines.push(`Not in ${region}: ${some(o.notFound.map(quote))}. Pick from the list that appears as you type.`);
+  if (o.unread) lines.push(`Only the first items of the list were read; ${o.unread} more were not.`);
   if (o.removed.length && left === 0) lines.push(`${region} has no places left, so its reports will have no events until you add some.`);
   return clip(lines);
 }

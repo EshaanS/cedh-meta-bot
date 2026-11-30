@@ -13,6 +13,50 @@ export function isGuildAllowed(allowlist: Set<string> | "all", guildId: string |
   return !!guildId && (allowlist === "all" || allowlist.has(guildId));
 }
 
+/**
+ * The off switch. With BOT_PAUSED exactly "true", every command answers that Field Report is paused and the
+ * cron does nothing at all: no posts and no clean-up. The scheduled data refresh is separate and keeps running.
+ */
+export function isPaused(env: Record<string, string | undefined> = process.env): boolean {
+  return env.BOT_PAUSED === "true";
+}
+
+/**
+ * Limits against abuse and runaway cost. Cooldowns are kept in the database (guild_cooldowns), because
+ * serverless instances share nothing else; the caches are per instance.
+ */
+export const LIMITS = {
+  /** /preview: one per server in this many seconds. 0 turns the cooldown off. */
+  previewCooldownSeconds: 30,
+  /** /region create, add, remove and delete together: this many per server per window. 0 turns the limit off. */
+  regionChangesPerWindow: 30,
+  regionChangeWindowSeconds: 600,
+  /**
+   * Ceilings on the whole installation. A server past the ceiling is told "at capacity"; servers that already
+   * have settings are unaffected. Deliberately low: one cron run posts to roughly 8 to 15 servers when each has
+   * its own region, and an unverified Discord bot is limited to 100 servers. Raise them after the posting
+   * capacity work.
+   */
+  maxServers: 100,
+  maxCustomRegions: 200,
+  /** /preview keeps a region's post data per instance for this long. 0 turns the cache off. The cron never uses it. */
+  postCacheSeconds: 300,
+  postCacheEntries: 50,
+  /** How long one instance trusts its copy of the blocklist. */
+  blocklistCacheSeconds: 60,
+  /**
+   * Clean-up safety valve: nothing is deleted when Discord reports no servers at all, or when more than this
+   * share of the known servers (and at least pruneShareMinServers of them) would go in one run. A wrong token
+   * or an outage looks exactly like that.
+   */
+  pruneMaxShare: 0.5,
+  pruneShareMinServers: 5,
+  /** Longest value of a picked or typed option, and of the typed list. Discord enforces the same (commands.ts). */
+  optionMax: 100,
+  listMax: 1500,
+} as const;
+export type Limits = { -readonly [K in keyof typeof LIMITS]: number };
+
 export function requireEnv(name: string, env: Record<string, string | undefined> = process.env): string {
   const v = env[name];
   if (!v) throw new Error(`${name} is not set`);

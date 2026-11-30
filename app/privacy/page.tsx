@@ -1,6 +1,6 @@
 // Privacy page. Every statement here describes what the code stores and does; when the schema, the cron's
 // clean-up or the opt-out changes, change this page with it (CLAUDE.md, "Site pages").
-import { POST_DAY_UTC, postDayOrdinal, postHourText } from "../../src/server/config";
+import { LIMITS } from "../../src/server/config";
 import { PAGES_UPDATED, TOPDECK_URL } from "../../src/site/text";
 import { Contact } from "../site-footer";
 
@@ -20,7 +20,11 @@ export default function Privacy() {
       <p>For each server that uses the bot we store:</p>
       <ul>
         <li>the server&apos;s ID, the ID of the channel chosen for reports, the chosen region, and the last month a report was posted;</li>
-        <li>when those settings were created and last changed.</li>
+        <li>when those settings were created and last changed;</li>
+        <li>
+          a count of how often the server recently used the commands that have a limit (previewing a report, and changing custom
+          regions), with the time the count started. It says nothing about who ran them.
+        </li>
       </ul>
       <p>
         If a server admin builds a custom region, we also store the name they gave it and the places in it: cities, states, countries,
@@ -29,14 +33,19 @@ export default function Privacy() {
       </p>
       <p>
         We store nothing about the people in a server: no user IDs, no names, no messages, and no record of who ran a command. The bot
-        does not read messages.
+        does not read messages. Commands are for members who can manage the server: with each command Discord tells the bot which
+        permissions the member has, and the bot checks them and does not keep them.
       </p>
       <p>
-        When the bot is removed from a server, that server&apos;s settings and custom regions are deleted automatically. A job that runs
-        every day does this, but it only looks for servers the bot has left from the {postDayOrdinal()} of each month at {postHourText()}{" "}
-        onward, and only while our daily data refresh is working. So the deletion happens within about a day when the bot is removed on
-        or after the {postDayOrdinal()}, on the {postDayOrdinal()} when it is removed in the first {POST_DAY_UTC - 1} days of a month, and later if the
-        refresh is failing. A server admin who wants them deleted sooner can write to the contact address below.
+        When the bot is removed from a server, that server&apos;s settings, custom regions and command counts are deleted automatically.
+        A job that runs every day looks for servers the bot is no longer in and deletes what we hold for them, so this happens within
+        about a day. It takes longer only when the job cannot trust what it sees: when Discord&apos;s list of servers can&apos;t be read,
+        when that list is empty, or is missing at least {LIMITS.pruneShareMinServers} and more than {Math.round(LIMITS.pruneMaxShare * 100)}% of the servers we know at once
+        (then nothing is deleted until it looks right again), or while the bot is paused. A server admin who wants them deleted sooner can write to the contact address below.
+      </p>
+      <p>
+        If we block a server from using the bot, we keep that server&apos;s ID, the date and a short note of the reason. This record is
+        kept after the bot is removed from the server, so that the block still holds if the bot is added again.
       </p>
 
       <h2>Players</h2>
@@ -75,7 +84,8 @@ export default function Privacy() {
       <h2>This site and our records</h2>
       <p>
         This site sets no cookies and runs no analytics. Our hosting provider keeps ordinary server logs, and the log of the daily job
-        lists the IDs of the servers it posted to or cleaned up.
+        lists the IDs of the servers it posted to or cleaned up. When a command fails, the log records which command it was, the
+        server&apos;s ID and the kind of error. It does not record who ran the command or anything they typed.
       </p>
       <p>We keep a record of each data refresh: when it ran, whether it succeeded, and which step failed. It holds nothing about servers or people.</p>
       <p>
