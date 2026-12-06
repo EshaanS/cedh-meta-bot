@@ -92,11 +92,18 @@ describe("capacity and alerts against Postgres", { skip: base ? false : "TEST_DA
     const [r] = await s<{ label: string }[]>`select display_name as label from regions where id = ${regionId}`;
     const data: PostData = { ...FIXTURE, month, region: { id: regionId, label: r?.label ?? regionId } };
     if (!hostile) return data;
+    // Every name a post can carry: players, events, commanders (also as a pair), and a Discord-style mention.
+    const cmd = "Evil Commander, the Leaked / Evil Partner <@123>";
     return {
       ...data,
-      results: data.results.map((x) => ({ ...x, eventName: "Evil Event @everyone", winnerName: "Evil Player <@&1>" })),
-      topPlayers: data.topPlayers.map((p) => ({ ...p, name: "Evil Player" })),
+      results: data.results.map((x) => ({ ...x, eventName: "Evil Event @everyone", winnerName: "Evil Player <@&1>", resultCommanders: cmd })),
+      topPlayers: data.topPlayers.map((p) => ({ ...p, name: "Evil Player", commander: cmd })),
       risingPlayers: data.risingPlayers.map((p) => ({ ...p, name: "Evil Riser", eventName: "Evil Event" })),
+      topCutAppearances: data.topCutAppearances.map((c) => ({ ...c, commander: cmd })),
+      metaShare: data.metaShare.map((c) => ({ ...c, commander: cmd })),
+      ppg: data.ppg.map((c) => ({ ...c, commander: cmd })),
+      conversion: data.conversion.map((c) => ({ ...c, commander: cmd })),
+      trend: data.trend.map((c) => ({ ...c, commander: cmd })),
     };
   };
 
@@ -468,7 +475,11 @@ describe("capacity and alerts against Postgres", { skip: base ? false : "TEST_DA
     await freshRefresh();
     const failedAt = new Date(clock - 3_600_000);
     await sql`insert into refresh_runs (started_at, finished_at, success, failed_step, first_month, last_month) values (${failedAt}, ${failedAt}, false, 'Evil Step <@&1>', '2050-01-01', '2050-02-01')`;
-    failPosts = { "chan-0": () => new DiscordError(403, 50013, "Missing Permissions for Evil Player in Evil Event") };
+    failPosts = {
+      "chan-0": () => new DiscordError(403, 50013, "Missing Permissions for Evil Player in Evil Event"),
+      // Server 2 shares server 0's region; servers 1 and 3 are in zz-r001, which fails to compose below.
+      "chan-2": () => new DiscordError(404, 10003, "Unknown Channel (asked by EvilUser#0001, <@123>)"),
+    };
     composeFail = async (regionId) => { if (regionId === "zz-r001") throw Object.assign(new Error("value \"Evil Player\" is out of range"), { name: "PostgresError", code: "22003" }); };
     listed = new DiscordError(500, 0, "Evil Server is down");
     const s = await cron();
@@ -481,10 +492,21 @@ describe("capacity and alerts against Postgres", { skip: base ? false : "TEST_DA
     await cron();
     assert.ok(alerts.length >= 5, alerts.join("\n"));
     for (const a of alerts) {
-      assert.ok(!/Evil|<@|@everyone|<script>/.test(a), a);
+      assert.ok(!/Evil|Leaked|Commander|Partner|<@|@everyone|#0001|<script>/.test(a), a);
       assert.match(a, /^Field Report: /);
     }
     assert.ok(alerts.some((a) => a.includes('failed at step "?"')), "the hostile step name became ?");
+    assert.ok(alerts.some((a) => a.includes("missing_permissions")) && alerts.some((a) => a.includes("channel_gone")), `both post failures were alerted: ${alerts.join(" | ")}`);
+    // Only ids, counts, months, step names, error codes and times: every word of every alert is either a number
+    // or written in the alert code itself (the templates, the error code names, a month name, an error's class).
+    const source = ["../src/server/ops-alerts.ts", "../src/server/post-errors.ts"].map((f) => readFileSync(fileURLToPath(new URL(f, import.meta.url)), "utf8")).join("\n");
+    const vocabulary = new Set([...source.matchAll(/[A-Za-z_]+/g)].map((m) => m[0]));
+    const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    for (const w of [...months, "PostgresError", "DiscordError", "Error", "UTC"]) vocabulary.add(w);
+    for (const a of alerts) {
+      const unknown = [...a.matchAll(/[A-Za-z_]+/g)].map((m) => m[0]).filter((w) => !vocabulary.has(w));
+      assert.deepEqual(unknown, [], a);
+    }
   });
 
   test("old alert records are deleted", async () => {

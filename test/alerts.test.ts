@@ -249,3 +249,11 @@ test("workflow alert: a failing, unreachable or missing webhook prints one line 
   const none = await workflowAlert({ STEPS: "{}", OPS_WEBHOOK_URL: "" });
   assert.deepEqual([none.out.trim(), none.bodies.length], ["alert: no webhook configured", 0]);
 });
+
+// ---------- who may touch ops_alerts ----------
+
+test("ops_alerts: the app reads, records and releases alerts; it never updates them; the ingest role has no access", async () => {
+  const { TABLE_ACCESS } = await import("../scripts/lib/db-access");
+  assert.deepEqual(TABLE_ACCESS.ops_alerts!.app, { select: "all", insert: "all", delete: "all" });
+  assert.deepEqual(TABLE_ACCESS.ops_alerts!.ingest, {});
+});

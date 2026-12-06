@@ -6,6 +6,17 @@ Discord bot that posts weekly or monthly cEDH meta reports, filtered to a region
 
 Milestone 13: posting capacity and failure alerts: one cron call composes up to four regions at once and claims a server only after its region is composed, a Post workflow calls the cron until every server has its report, operator alerts go to a private Discord webhook, and `/region show` explains a failed post (see Posting capacity and alerts below). Milestone 12 (hardening before the bot can be opened: permission checks inside the handlers, a pause switch, a server blocklist, cooldowns and ceilings, clean-up of departed servers on every cron run, and two least-privilege database roles; see Hardening below), milestone 11 (scheduled refresh and posting on the 7th at 08:00 UTC; see Schedule and refresh below), milestone 10 (color identity pies: one custom emoji per commander in place of its row of circles; see the Color identity pies bullet under Post layout), milestone 9 (monthly post: every stat describes the report month and only the chosen region, top-5 lists, two-line items, color identity circles; see the `scripts/lib/post.ts` bullet below), milestone 8 (post redesign: one message with four embeds, a headline, medals, line icons, share bars), milestone 7 (custom regions: a server admin builds a region from cities, states, countries, continents, seeded regions and a radius around a city, several places per command; see Custom regions below), milestone 6 (player data and player sections, permitted by TopDeck, `docs/permissions.md`) and milestones 1–5 (ingestion, classification and geocoding, region catalog and stats, post composer, the Discord app on Vercel) are done. The bot is still gated to one private test server: do not open the bot to other servers (ALLOW_ALL_GUILDS, global command registration) until the user approves.
 
+## Commit rules
+
+These apply to every branch from now on.
+
+- Commit only on a feature branch, never on `main`.
+- Commit after each logical step (a migration, one module, its tests, the docs), once typecheck and the tests that cover the change pass.
+- Never push, merge, rebase, amend or force.
+- Never stage `.env`, secrets, connection strings or webhook URLs. Check `git status` before every commit.
+- The message is a one-line subject plus a short body saying what changed and why.
+- If a step leaves tests failing, commit nothing and report it.
+
 ## Pipeline
 
 - `npm run migrate`, then `npm run refresh` (scripts/refresh.ts: backfill the last 2 full months, then classify, geocode, regions, standings, pair-commanders and color-identity; stops on the first failure and records the run in `refresh_runs`; see Schedule and refresh below). Use `npm run backfill -- --months N` for longer history; player history uses 36 months.
