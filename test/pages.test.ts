@@ -185,7 +185,11 @@ test("privacy page: what is stored, how removal and the opt-out work, and no coo
     "This site sets no cookies and runs no analytics.",
     "When a command fails, the log records which command it was, the server's ID and the kind of error. It does not record who ran the command or anything they typed.",
     "It holds nothing about servers or people.",
-    "The database is hosted by Supabase, the site and the bot by Vercel, and the daily data refresh runs on GitHub Actions.",
+    "The database is hosted by Supabase, the site and the bot by Vercel, and the daily data refresh and the posting job run on GitHub Actions.",
+    // Post status per server, and the operator notices (migration 023).
+    "when a report was last posted there and, if the last attempt failed, the kind of error (for example that the bot may not send messages in the channel) and when it happened. The next report that is posted, or choosing the channel again, clears it",
+    "a notice goes to the operator's private Discord channel. It holds server IDs, counts, the month, the kind of error and the time, and nothing about people.",
+    "we keep a record of which were sent (the kind of notice, the month and the day, without server IDs) for 90 days",
   ]) assert.ok(text.includes(said), said);
   assert.ok(!/the next time the monthly report job runs|we store only the TopDeck player ID/i.test(text), "the two statements that were inaccurate are gone");
   // What was true until the clean-up moved ahead of the cron's gates (it used to wait for the post day and a working refresh).

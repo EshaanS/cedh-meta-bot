@@ -110,7 +110,7 @@ export const lockCapacity = (tx: Sql) => tx`select pg_advisory_xact_lock(hashtex
  * ceiling; otherwise CapacityError.
  */
 export async function saveGuildSetting(
-  sql: Sql, guildId: string, setting: { region_id: string } | { channel_id: string }, maxServers: number,
+  sql: Sql, guildId: string, setting: { region_id: string } | { channel_id: string; last_post_error?: null; last_post_error_at?: null }, maxServers: number,
 ): Promise<string | null> {
   const updated = await sql<{ channel_id: string | null }[]>`
     update guild_configs set ${sql(setting)}, updated_at = now() where guild_id = ${guildId} returning channel_id`;

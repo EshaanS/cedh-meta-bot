@@ -13,6 +13,7 @@ import { loadColorEmoji } from "./color-emoji";
 import { isGuildAllowed, isPostTime, monthName, postDateText, postHourText, previousMonth, type Limits } from "./config";
 import { canManageServer, CapacityError, hasRoomForServer, isBlocked, limitsWith, REPLIES, saveGuildSetting, takeSlot, waitText } from "./guard";
 import { cachedPostData } from "./post-cache";
+import { postErrorLine } from "./post-errors";
 import {
   addPlaces, centerOptions, createRegion, deleteRegion, findGuildRegion, fold, listGuildRegions, matchCenters, matchPlaces, placeOptions,
   REGION_CONFIG, RegionError, regionPlaces, removePlaces, resolveAddRequest, targetRegion, type GuildRegion,
@@ -172,8 +173,8 @@ async function regionSet(deps: InteractionDeps, guildId: string, value: unknown)
 async function regionShow(deps: InteractionDeps, guildId: string): Promise<MessagePayload> {
   const sql = deps.sql();
   const now = deps.now();
-  const [cfg] = await sql<{ region_id: string; display_name: string; channel_id: string | null; last_posted: string | null }[]>`
-    select g.region_id, region_label(g.region_id) as display_name, g.channel_id, g.last_posted_month::text as last_posted
+  const [cfg] = await sql<{ region_id: string; display_name: string; channel_id: string | null; last_posted: string | null; post_error: string | null }[]>`
+    select g.region_id, region_label(g.region_id) as display_name, g.channel_id, g.last_posted_month::text as last_posted, g.last_post_error as post_error
     from guild_configs g where g.guild_id = ${guildId}`;
   const regionId = cfg?.region_id ?? "global";
   const target = previousMonth(now);
@@ -185,6 +186,9 @@ async function regionShow(deps: InteractionDeps, guildId: string): Promise<Messa
   }
   lines.push(`Channel: ${cfg?.channel_id ? `<#${cfg.channel_id}>` : "not set (use /channel set)"}`);
   lines.push(`Last report posted: ${cfg?.last_posted ? monthName(cfg.last_posted.slice(0, 7)) + " " + cfg.last_posted.slice(0, 4) : "none yet"}`);
+  // Why the last attempt failed, until a post succeeds or /channel set is run again (migration 023).
+  const failure = postErrorLine(cfg?.post_error);
+  if (failure) lines.push(failure);
   if (cfg?.channel_id) {
     const cur = currentMonth(now);
     if (cfg.last_posted && cfg.last_posted.slice(0, 7) >= target) {
@@ -275,7 +279,8 @@ async function channelSet(deps: InteractionDeps, i: Interaction, guildId: string
     }
     throw err;
   }
-  await saveGuildSetting(deps.sql(), guildId, { channel_id: channelId }, maxServers);
+  // A new channel (or the same one, now that the bot can post there) clears the last post's error.
+  await saveGuildSetting(deps.sql(), guildId, { channel_id: channelId, last_post_error: null, last_post_error_at: null }, maxServers);
   return reply(`Reports will be posted in <#${channelId}>. I sent a confirmation message there.`);
 }
 

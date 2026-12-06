@@ -9,7 +9,9 @@
 #   - packages are installed without running their install scripts;
 #   - each secret is given only to the step that needs it and is never printed;
 #   - the refresh prints step names and exit codes only (--quiet), because these logs are public;
-#   - it stores no artifacts and no cache.
+#   - it stores no artifacts and no cache;
+#   - when a step fails, the last step tells the operator's private Discord channel which one (the webhook URL is
+#     a secret given to that step only; the alert never fails the run).
 name: Refresh
 
 on:
@@ -32,25 +34,30 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node
+        id: setup-node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.x"
           check-latest: true
 
       - name: Check the Node version (22.21 or newer)
+        id: node-version
         run: node -e 'const [a, b] = process.versions.node.split(".").map(Number); if (a < 22 || (a === 22 && b < 21)) { console.error("Node " + process.versions.node + " is older than 22.21"); process.exit(1); }'
 
       - name: Install packages
+        id: install
         run: npm ci --ignore-scripts
 
       # The pinned Natural Earth admin-1 file (tag v5.1.2). The hash is the one in scripts/lib/geo.ts, which
       # checks the file again before using it.
       - name: Download the boundary file
+        id: boundary-file
         run: |
           mkdir -p data
           curl --fail --silent --show-error --location --retry 3 \
@@ -59,6 +66,7 @@ jobs:
           echo "22d0e3ad85eb3e27f17cabf8ba2d50e554fbc27a87796ff891d958185da62fb5  data/ne_10m_admin_1_states_provinces.geojson" | sha256sum --check --strict
 
       - name: Refresh
+        id: refresh
         env:
           TOPDECK_API_KEY: ${{ secrets.TOPDECK_API_KEY }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -67,6 +75,7 @@ jobs:
       # Only after a successful refresh. The reply lists server ids, so it is not printed: only the HTTP code,
       # the status word and counts are.
       - name: Ask the site to post
+        id: post
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           SITE_URL: ${{ secrets.SITE_URL }}
@@ -75,3 +84,16 @@ jobs:
           node -e 'let s = {}; try { s = JSON.parse(require("fs").readFileSync("cron.json", "utf8")); } catch {} const known = ["ok", "paused", "before_post_day", "data_not_ready"]; const n = (a) => (Array.isArray(a) ? a.length : 0); console.log("cron: HTTP " + process.argv[1] + ", status " + (known.includes(s.status) ? s.status : "unknown") + ", posted " + n(s.posted) + ", failed " + n(s.failed) + ", deferred " + n(s.deferred));' "$code"
           rm -f cron.json
           test "$code" = "200"
+
+      # Only when an earlier step failed. It sends the failed step's id, the run id and the time to the operator's
+      # private channel, and nothing else; it never fails the run. A refresh that stops without failing a step (a
+      # disabled workflow) is noticed by the site's daily heartbeat instead.
+      - name: Alert on failure
+        id: alert
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          OPS_WEBHOOK_URL: ${{ secrets.OPS_WEBHOOK_URL }}
+          STEPS: ${{ toJSON(steps) }}
+        run: node scripts/workflow-alert.mjs

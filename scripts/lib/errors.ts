@@ -4,7 +4,7 @@
 
 const MIN_SECRET_LENGTH = 3;
 
-/** DATABASE_URL, its password (raw and percent-decoded), TOPDECK_API_KEY, DISCORD_BOT_TOKEN and CRON_SECRET, when set. */
+/** DATABASE_URL, its password (raw and percent-decoded), TOPDECK_API_KEY, DISCORD_BOT_TOKEN, CRON_SECRET and OPS_WEBHOOK_URL, when set. */
 function secrets(): string[] {
   const found: string[] = [];
   const url = process.env.DATABASE_URL;
@@ -25,10 +25,13 @@ function secrets(): string[] {
       }
     }
   }
-  for (const name of ["TOPDECK_API_KEY", "DISCORD_BOT_TOKEN", "CRON_SECRET"]) {
+  for (const name of ["TOPDECK_API_KEY", "DISCORD_BOT_TOKEN", "CRON_SECRET", "OPS_WEBHOOK_URL"]) {
     const value = process.env[name];
     if (value) found.push(value);
   }
+  // The webhook's token on its own (the last part of its path), in case a path is printed without the host.
+  const token = /\/webhooks\/\d+\/([^/?#]+)/.exec(process.env.OPS_WEBHOOK_URL ?? "")?.[1];
+  if (token) found.push(token);
   // Longest first, so a password inside the URL doesn't break redaction of the whole URL.
   return found.filter((s) => s.length >= MIN_SECRET_LENGTH).sort((a, b) => b.length - a.length);
 }

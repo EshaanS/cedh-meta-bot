@@ -40,6 +40,7 @@ export const TABLE_ACCESS: Record<string, TableAccess> = {
   guild_cooldowns: { app: all("select", "insert", "update", "delete"), ingest: NONE, why: "per-server rate limits" },
   region_places: { app: all("select", "insert", "delete"), ingest: NONE, why: "the places of servers' custom regions" },
   guild_blocklist: { app: READ, ingest: NONE, why: "written by the owner (npm run blocklist); the app only checks it" },
+  ops_alerts: { app: all("select", "insert", "delete"), ingest: NONE, why: "operator alerts already sent, so each goes out at most once a day (migration 023)" },
 
   // One table, two kinds of rows.
   regions: {

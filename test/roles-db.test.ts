@@ -130,7 +130,7 @@ describe("database roles against Postgres", { skip: base ? false : "TEST_DATABAS
       select (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r')::int as tables,
              (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity)::int as rls,
              (select count(*) from pg_policies where schemaname = 'public')::int as policies`;
-    assert.deepEqual(counts, { tables: Object.keys(TABLE_ACCESS).length, rls: Object.keys(TABLE_ACCESS).length, policies: 57 });
+    assert.deepEqual(counts, { tables: Object.keys(TABLE_ACCESS).length, rls: Object.keys(TABLE_ACCESS).length, policies: 60 });
     // Every table has an explicit entry for both roles, even when it is "none", and says why.
     for (const [name, t] of Object.entries(TABLE_ACCESS)) {
       assert.ok(t.app && t.ingest && t.why.length > 10, name);
@@ -194,7 +194,9 @@ describe("database roles against Postgres", { skip: base ? false : "TEST_DATABAS
   });
 
   test("migration 022: anon, authenticated and service_role end with no privilege, and new objects give them none", async () => {
-    const relations = Object.keys(TABLE_ACCESS).length + Object.keys(VIEW_ACCESS).length;
+    // Tables created by later migrations (023 and on) did not exist when the API roles were counted.
+    const later = ["ops_alerts"];
+    const relations = Object.keys(TABLE_ACCESS).filter((t) => !later.includes(t)).length + Object.keys(VIEW_ACCESS).length;
     assert.deepEqual(apiBefore, API_ROLES.map((r) => [r, relations]), "before 022 each held privileges on every table and view, as on Supabase");
     assert.deepEqual(await apiPrivileges(owner), API_ROLES.map((r) => [r, 0]));
     const explicit = async (q: Sql) =>
@@ -634,7 +636,7 @@ describe("database roles against Postgres", { skip: base ? false : "TEST_DATABAS
     assert.equal(await count(app, "player_names", "display_name is not null"), 23);
   });
 
-  test("app role: the cron cleans up, posts, and deletes a server Discord no longer knows", async () => {
+  test("app role: the cron cleans up, posts, deletes a server Discord no longer knows, records post errors and sends alerts", async () => {
     const { runCron } = await import("../src/server/cron");
     const [KEEP, GONE, BLOCKED, UNKNOWN, NOCHAN] = [G, "370000000000000003", "370000000000000002", "370000000000000004", "370000000000000005"];
     // A departed server with a region of its own, places and a cooldown record, set up as the app role.
@@ -647,7 +649,13 @@ describe("database roles against Postgres", { skip: base ? false : "TEST_DATABAS
     listed = [KEEP, BLOCKED, UNKNOWN, NOCHAN];
     failPosts = { "chan-unknown": new DiscordError(404, 10004, "Unknown Guild"), "chan-missing": new DiscordError(404, 10003, "Unknown Channel") };
     posted.length = 0;
-    const deps = { sql: app, discord, allowlist: "all" as const, now: NOW, appId: APP };
+    // Operator alerts go to a fake webhook; recording them (ops_alerts) is the app role's to do.
+    const hook: string[] = [];
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
+      hook.push((JSON.parse(String(init?.body)) as { content: string }).content);
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const deps = { sql: app, discord, allowlist: "all" as const, now: NOW, appId: APP, alerts: { url: "https://discord.com/api/webhooks/1/x", fetchImpl } };
 
     const dry = await quietly(() => runCron(deps, { dryRun: true }));
     assert.deepEqual([dry.status, dry.pruned, dry.wouldPost], ["ok", [GONE], [KEEP, UNKNOWN, NOCHAN]]);
@@ -670,8 +678,19 @@ describe("database roles against Postgres", { skip: base ? false : "TEST_DATABAS
       [[KEEP, "chan-g", "2026-10-01"], [BLOCKED, "chan-blocked", null], [NOCHAN, null, null]],
     );
     assert.deepEqual([await count(owner, "regions", `owner_guild_id = '${GONE}'`), await count(owner, "guild_cooldowns", `guild_id = '${GONE}'`), await count(owner, "region_places")], [0, 0, 2]);
+    // The outcome of each post is stored, and the alerts were recorded and sent as the app role.
+    assert.deepEqual(
+      (await owner<{ guild_id: string; error: string | null; posted: boolean }[]>`select guild_id, last_post_error as error, last_post_at is not null as posted from guild_configs order by 1`).map((r) => Object.values(r)),
+      [[KEEP, null, true], [BLOCKED, null, false], [NOCHAN, "channel_gone", false]],
+    );
+    assert.ok(hook.some((m) => m.includes("post failed: channel_gone (Discord 10003)")), hook.join(" | "));
+    assert.ok(hook.some((m) => m.includes("post failed: server_gone (Discord 10004)")), hook.join(" | "));
+    assert.ok(hook.some((m) => m.startsWith("Field Report: October 2026 report finished: 1 server posted, 1 failed")), hook.join(" | "));
+    assert.equal(await count(owner, "ops_alerts"), hook.length);
+    const sentBefore = hook.length;
     // Again: nothing left to do, and before the post day it only cleans up.
     assert.deepEqual((await quietly(() => runCron(deps))).posted, []);
+    assert.equal(hook.length, sentBefore, "nothing is alerted twice in a day");
     assert.equal((await quietly(() => runCron({ ...deps, now: new Date("2026-11-03T08:30:00Z") }))).status, "before_post_day");
   });
 

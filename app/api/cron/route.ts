@@ -1,9 +1,10 @@
-// Daily cron (Vercel sends Authorization: Bearer $CRON_SECRET). Query: ?dry_run=1, ?month=YYYY-MM.
+// Daily cron (Vercel sends Authorization: Bearer $CRON_SECRET), also called in a loop by the Post workflow.
+// Query: ?dry_run=1, ?month=YYYY-MM. Operator alerts go to OPS_WEBHOOK_URL when it is set.
 import { describeError } from "../../../scripts/lib/errors";
 import { guildAllowlist, isPaused, requireEnv } from "../../../src/server/config";
 import { runCron } from "../../../src/server/cron";
 import { discordClient } from "../../../src/server/discord";
-import { getSql } from "../../../src/server/sql";
+import { getCronSql } from "../../../src/server/sql";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,8 +20,9 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const summary = await runCron(
       {
-        sql: getSql(), discord: discordClient({ token: requireEnv("DISCORD_BOT_TOKEN") }), allowlist: guildAllowlist(),
+        sql: getCronSql(), discord: discordClient({ token: requireEnv("DISCORD_BOT_TOKEN") }), allowlist: guildAllowlist(),
         now: new Date(), appId: process.env.DISCORD_APP_ID, paused: isPaused(),
+        alerts: { url: process.env.OPS_WEBHOOK_URL || undefined },
       },
       { dryRun: url.searchParams.get("dry_run") === "1", monthOverride: month },
     );

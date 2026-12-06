@@ -33,9 +33,10 @@ export const LIMITS = {
   regionChangeWindowSeconds: 600,
   /**
    * Ceilings on the whole installation. A server past the ceiling is told "at capacity"; servers that already
-   * have settings are unaffected. Deliberately low: one cron run posts to roughly 8 to 15 servers when each has
-   * its own region, and an unverified Discord bot is limited to 100 servers. Raise them after the posting
-   * capacity work.
+   * have settings are unaffected. An unverified Discord bot is limited to 100 servers. Since the posting loop
+   * (post.yml) one cron call posts to roughly 20 to 30 servers when each has its own region, and the loop makes
+   * as many calls as needed, so 100 servers with 100 regions take 4 or 5 calls. Not raised yet; see
+   * CLAUDE.md, "Posting capacity", for what would justify raising them.
    */
   maxServers: 100,
   maxCustomRegions: 200,
@@ -54,6 +55,22 @@ export const LIMITS = {
   /** Longest value of a picked or typed option, and of the typed list. Discord enforces the same (commands.ts). */
   optionMax: 100,
   listMax: 1500,
+  /**
+   * The cron composes this many regions at once, on a pool of this many connections, and sends this many posts
+   * at once. Measured December 2026 on Supabase: 8 regions took 33 s one at a time (on one connection, starting
+   * them together changes nothing), 10 s four at a time and 10 s eight at a time; the database is the limit.
+   */
+  cronConcurrency: 4,
+  /** No region starts composing after this many milliseconds of a cron call. */
+  cronBudgetMs: 45_000,
+  /** No server is claimed after this many milliseconds; the route's maxDuration (60 s) kills the call after that. */
+  cronHardStopMs: 52_000,
+  /** One operator alert may take this long (the webhook call, and one wait after a 429). */
+  alertTimeoutMs: 5_000,
+  /** The heartbeat alert: the last successful refresh is older than this. */
+  heartbeatHours: 48,
+  /** Rows of ops_alerts older than this are deleted by the cron. */
+  alertRetentionDays: 90,
 } as const;
 export type Limits = { -readonly [K in keyof typeof LIMITS]: number };
 

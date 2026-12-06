@@ -74,6 +74,7 @@ calendar month. Nothing has to be run by hand:
 |---|---|---|
 | 05:40 daily | `npm run refresh`, then a call to `/api/cron` | GitHub Actions, workflow "Refresh" |
 | 08:00 daily (08:00–08:59 on Hobby) | `/api/cron` | Vercel |
+| 08:10 daily | `npm run post-loop`: calls `/api/cron` until no server is waiting | GitHub Actions, workflow "Post" (section 11) |
 
 The cron posts only from the 7th at 08:00 UTC, once per server per month, and only if a refresh succeeded on or
 after the 7th and within the last 72 hours. A server that sets its channel later in the month gets the report at
@@ -128,7 +129,8 @@ the next run. Every refresh, by hand or by the workflow, is one row in `refresh_
 ### When a run fails
 - The log names the step (`refresh: geocode FAILED (exit 1) …`) and `refresh_runs.failed_step` holds it. Nothing
   else is shown. Run `npm run refresh` on your machine to see the error; every step is safe to repeat.
-- GitHub emails you about a failed run if your notification settings for Actions allow it.
+- GitHub emails you about a failed run if your notification settings for Actions allow it, and the workflow's
+  last step sends the failed step's name to your ops webhook (section 11).
 - Posting is protected: the cron answers `data_not_ready` until a refresh succeeds. Two failed mornings in a row
   are tolerated (a successful refresh counts for 72 hours); after that nothing is posted.
 
@@ -152,8 +154,8 @@ workflow.
 ### Updating the pinned actions
 The two actions are pinned to full commit SHAs. To move to a newer release, pick one at least 14 days old,
 get its commit with `git ls-remote https://github.com/actions/checkout refs/tags/v7.0.1` (and the same for
-`setup-node`), and put the SHA and the version comment in `.github/workflows/refresh.yml`. `npm test` checks
-the file's security properties.
+`setup-node`), and put the SHA and the version comment in `.github/workflows/refresh.yml` and
+`.github/workflows/post.yml`. `npm test` checks both files' security properties.
 
 ## 9. Site pages and the Developer Portal
 
@@ -264,8 +266,9 @@ outside a server are refused.
 
 - The cooldowns are counted in the database (`guild_cooldowns`), because serverless instances share nothing else.
 - A server that already has settings is never affected by the ceiling on servers; only a new one is turned away.
-  The ceilings are deliberately low (one cron run posts to roughly 8 to 15 servers when each has its own region).
-  Raise them in `LIMITS` when the posting capacity allows it.
+  The ceilings are deliberately low. Since migration 023 the posting loop (section 11) gets 100 servers with 100
+  different regions through in 4 or 5 cron calls. Raise them in `LIMITS` when you decide to (CLAUDE.md, "Posting
+  capacity", has the numbers).
 - `/preview` keeps a region's data for 5 minutes per instance, so a repeated preview costs 3 queries. It is
   loaded again at once after a data refresh, an opt-out or an edit to the region. The cron never uses this cache.
 - The option lengths are part of the command definitions: run `npm run register-commands -- --guild <id>` once
@@ -355,6 +358,111 @@ code runs on the migrated database, because the migrations only add tables, poli
 **A new table.** Add it to `scripts/lib/db-access.ts` with an entry for both roles (even "none"), and put the
 matching grants and policies in its migration. Without that both roles get nothing from it, and
 `test/roles-db.test.ts` and `npm run db-check` report it.
+
+## 11. Posting capacity and failure alerts (migration 023)
+
+One cron call now composes up to four regions at once, and a second workflow, "Post", calls the cron again and
+again on the post day until every server has its report. Problems are reported to a private Discord channel of
+yours through a webhook, and a server's admins see in `/region show` why their last report failed.
+
+### Set it up (once)
+1. `npm run migrate` (adds `ops_alerts` and three columns of `guild_configs`), then `npm run db-check`; it must
+   report no difference. Do this before deploying: the new cron and `/region show` read the new columns.
+2. Make the webhook. In a private server of yours (not the test server's report channel, and not a channel
+   anyone else can read): channel settings → Integrations → Webhooks → New Webhook, name it "Field Report ops",
+   Copy Webhook URL. The URL is a secret: anyone who has it can post in that channel. Never paste it in an issue,
+   a commit or a log.
+3. Add it as `OPS_WEBHOOK_URL`:
+   - Vercel: Settings → Environment Variables → `OPS_WEBHOOK_URL`, Production only, marked Sensitive. Redeploy.
+   - GitHub: Settings → Secrets and variables → Actions → New repository secret → `OPS_WEBHOOK_URL`.
+   Without it nothing is sent and everything else works as before.
+4. Test the webhook once from your own machine (PowerShell; the URL is read from the clipboard so it doesn't land
+   in your shell history):
+   ```
+   $u = Get-Clipboard; Invoke-RestMethod -Method Post -Uri $u -ContentType "application/json" -Body '{"content":"Field Report: test alert","allowed_mentions":{"parse":[]}}'
+   ```
+   The message appears in the channel. If Discord answers 404, the webhook was deleted; make a new one.
+5. GitHub notifications: your avatar → Settings → Notifications → System → Actions → tick "Only notify for failed
+   workflows" (email, web or both). GitHub sends a failed scheduled run to the user who created the workflow file
+   or last changed its `cron:` line, so that is you once you merge. The workflows also send their own alert to the
+   webhook, so this is a second channel, not the only one.
+6. Merge to `main`. The Post workflow (`.github/workflows/post.yml`) runs daily at 08:10 UTC and needs the
+   secrets `CRON_SECRET` and `SITE_URL` (already there for Refresh) and `OPS_WEBHOOK_URL`.
+
+### How posting works now
+| when (UTC) | what | where |
+|---|---|---|
+| 05:40 daily | refresh, then one cron call | GitHub Actions, "Refresh" |
+| 08:00 daily (08:00–08:59 on Hobby) | one cron call | Vercel |
+| 08:10 daily | `npm run post-loop`: cron calls until no server is waiting | GitHub Actions, "Post" |
+
+- One call composes up to 4 regions at once (`LIMITS.cronConcurrency`), starts no new region after 45 s and
+  claims no server after 52 s (`maxDuration` is 60 s). Servers it didn't reach are `deferred` and the next call
+  takes them.
+- A region is composed before any of its servers is claimed, so a call that fails or is killed while composing
+  leaves its servers waiting for the next call; it never costs a server its month.
+- The loop makes at most 20 calls, 5 s apart, and stops when nothing is deferred. On any day but the post day one
+  call finds nothing and the run takes under a minute.
+- The loop and the Vercel call can overlap: each server is claimed once per month in the database, so nobody is
+  posted twice.
+- The cron's reply has new fields: `timing` (`totalMs`, `composeMs`, `slowestComposeMs`, `postMs`), `counts`
+  (`candidates`, `regions`), `composeFailures` and `alertsSent`.
+
+### Run the loop by hand
+- On GitHub: Actions → Post → Run workflow → branch `main`.
+- Locally, with `CRON_SECRET` and `SITE_URL` in your `.env` or environment: `npm run post-loop`.
+- It prints one line per call and a last line, and never the cron's reply (it lists server ids):
+  ```
+  round 1: HTTP 200, status ok, posted 4, failed 0, deferred 9, already claimed 0
+  round 2: HTTP 200, status ok, posted 9, failed 0, deferred 0, already claimed 0
+  loop: done after 2 rounds, posted 13, still deferred 0
+  ```
+- The run fails (and alerts) when the site doesn't answer 200, when two calls in a row make no progress while
+  servers are still deferred, or after 20 calls. `before_post_day`, `data_not_ready` and `paused` are not failures:
+  the loop stops after one call and the run succeeds (the cron alerts on a month stuck waiting for data).
+
+### What each alert means
+Every alert starts with "Field Report:" and contains only ids, counts, the month, step names, error codes and
+times: never a player, event, server or region name, or anything a user typed. The same alert is sent at most
+once a day (`ops_alerts`), except the workflow alerts, which are one per failed run.
+
+| alert | sent when | what to do |
+|---|---|---|
+| "the Refresh/Post workflow failed at step "…" (run …)" | a step of a workflow failed | Open the run in GitHub Actions. For a refresh step, run `npm run refresh` locally to see the error. For the loop, the text says whether the site answered (`http_error`), stalled (`no_progress`) or hit the round limit. |
+| "the October 2026 report is waiting for data: N servers are waiting…" | on or after the post time, servers wait and the data guard fails | The text names the last successful refresh and the step the latest run failed at. Fix the refresh; the cron posts by itself once one succeeds. |
+| "no successful data refresh for N h…" | the last successful refresh is over 48 h old (checked on every cron call) | If it says no run has started, the Refresh workflow is probably disabled (60 quiet days): Actions → Refresh → Enable workflow. Otherwise look at the failed runs. |
+| "N October 2026 posts failed: missing_permissions (Discord 50013). Servers: …" | posts failed in a run, one alert per kind of error | Nothing for you to do in most cases: the server's admins see the reason in `/region show`, and the server is tried again once a day. `channel_gone` means the channel was deleted and the server waits for `/channel set`. |
+| "composing the October 2026 report failed for N regions… (PostgresError 57014)" | a region's stats could not be loaded | 57014 is the 20 s statement timeout. The servers were not claimed and are tried at the next call; if it repeats, time that region with `npm run preview`. |
+| "N servers still haven't had the October 2026 report, a day or more after the post time" | servers are still deferred 24 h after the post time | The Post workflow is not running or not finishing: check its runs. Run it by hand. |
+| "clean-up of departed servers skipped / held back…" | the clean-up valve held (section 10) | A wrong or revoked bot token looks like this. Check `DISCORD_BOT_TOKEN` on Vercel. |
+| "October 2026 report finished: N servers posted, M failed (…), 0 waiting." | once per month, when the last waiting server has been dealt with | The monthly summary. No action. |
+
+- Nothing is sent on a dry run (`?dry_run=1`), while the bot is paused, or without `OPS_WEBHOOK_URL`.
+- A failing webhook (timeout, 5 s; error; 429 honored once) never fails a post, the cron or a workflow. The
+  alert is tried again at the next call, except a post-failure alert, which waits for the next day (the summary
+  still counts those servers).
+- The alert records are deleted after 90 days.
+
+### What a server's admins see
+`/region show` gains one line after a failed post, and loses it after a successful post or `/channel set`:
+- the bot can't send in the channel (Discord 50013 or 50001): "Last report could not be posted: the bot can't send
+  messages in the report channel. Check its permissions there (View Channel, Send Messages, Embed Links), then run
+  /channel set again or wait for the next run."
+- the channel was deleted (10003): "Last report could not be posted: the report channel no longer exists. Choose one
+  with /channel set." The channel setting is cleared.
+- anything else: "Last report could not be posted because Discord returned an error. It will be tried again at the
+  next run."
+
+A failed server is tried again at most once a day. The bot never DMs anyone.
+
+### Capacity, measured on Supabase (read-only, December 2026)
+Composing one region's post takes about 3 to 6.5 s measured from a home connection (12 or 13 statements; global
+is the slowest, up to about 10 s); from Vercel, which is close to the database, it should be less (not
+measured). Four at once is about 3 times as fast as one at a time; more than four gains almost nothing, because
+the database is the limit. One call then gets through roughly 20 to 30 regions, so the loop posts to 100 servers
+with 100 different regions in 4 or 5 calls, a few minutes on the post day. The summary's `timing` shows the real
+figures after the first post day. The ceilings (`maxServers` 100, `maxCustomRegions` 200) are unchanged; see CLAUDE.md for the numbers
+and what would justify raising them.
 
 ## Custom regions
 A server admin can build a region from places and use it as the server's region. Needs migration 015; after

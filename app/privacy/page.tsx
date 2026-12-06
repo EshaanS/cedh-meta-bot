@@ -22,6 +22,10 @@ export default function Privacy() {
         <li>the server&apos;s ID, the ID of the channel chosen for reports, the chosen region, and the last month a report was posted;</li>
         <li>when those settings were created and last changed;</li>
         <li>
+          when a report was last posted there and, if the last attempt failed, the kind of error (for example that the bot may not send
+          messages in the channel) and when it happened. The next report that is posted, or choosing the channel again, clears it;
+        </li>
+        <li>
           a count of how often the server recently used the commands that have a limit (previewing a report, and changing custom
           regions), with the time the count started. It says nothing about who ran them.
         </li>
@@ -87,9 +91,15 @@ export default function Privacy() {
         lists the IDs of the servers it posted to or cleaned up. When a command fails, the log records which command it was, the
         server&apos;s ID and the kind of error. It does not record who ran the command or anything they typed.
       </p>
+      <p>
+        When a report can&apos;t be posted or the daily jobs run into a problem, a notice goes to the operator&apos;s private Discord
+        channel. It holds server IDs, counts, the month, the kind of error and the time, and nothing about people. So that each notice
+        goes out at most once a day, we keep a record of which were sent (the kind of notice, the month and the day, without server
+        IDs) for {LIMITS.alertRetentionDays} days.
+      </p>
       <p>We keep a record of each data refresh: when it ran, whether it succeeded, and which step failed. It holds nothing about servers or people.</p>
       <p>
-        The database is hosted by Supabase, the site and the bot by Vercel, and the daily data refresh runs on GitHub Actions. Reports
+        The database is hosted by Supabase, the site and the bot by Vercel, and the daily data refresh and the posting job run on GitHub Actions. Reports
         are delivered through Discord.
       </p>
 

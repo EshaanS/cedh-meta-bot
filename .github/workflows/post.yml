@@ -1,0 +1,81 @@
+# Posts last month's report to every waiting server: calls the site's cron in a loop until none is deferred
+# (npm run post-loop, scripts/lib/post-loop.ts). One cron call posts what fits in its time budget; the loop calls
+# again a few seconds later, so a hundred servers with a hundred different regions are posted the same morning
+# instead of over several days. Extra calls are safe: the site claims each server before posting, so no server
+# is ever posted twice, and Vercel's own daily run keeps working alongside. Outside the post day one call finds
+# nothing to post and the loop stops.
+#
+# This repository is public, so (test/workflow.test.ts checks these, as for refresh.yml):
+#   - it runs on a schedule or when started by hand, never for a pull request or after another workflow;
+#   - its token can only read the repository;
+#   - every action is pinned to a full commit;
+#   - packages are installed without running their install scripts;
+#   - each secret is given only to the step that needs it and is never printed;
+#   - the loop prints the HTTP code, the status word and counts only, never the cron's reply (it lists server ids);
+#   - it stores no artifacts and no cache;
+#   - when a step fails, the last step tells the operator's private Discord channel which one (the webhook URL is
+#     a secret given to that step only; the alert never fails the run).
+name: Post
+
+on:
+  schedule:
+    # 08:10 UTC, every day: just after the post time (the 7th at 08:00 UTC). Not on the hour: GitHub delays
+    # scheduled runs at the start of each hour.
+    - cron: "10 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One loop at a time. A second run waits for the first; neither is cancelled.
+concurrency:
+  group: post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        id: setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.x"
+          check-latest: true
+
+      - name: Check the Node version (22.21 or newer)
+        id: node-version
+        run: node -e 'const [a, b] = process.versions.node.split(".").map(Number); if (a < 22 || (a === 22 && b < 21)) { console.error("Node " + process.versions.node + " is older than 22.21"); process.exit(1); }'
+
+      - name: Install packages
+        id: install
+        run: npm ci --ignore-scripts
+
+      # At most 20 calls, 5 seconds apart. The job fails when the site does not answer 200, when two calls in a
+      # row make no progress, or at the round limit; before the post day, without fresh data or while paused it
+      # stops after one call and succeeds (the site alerts on a month stuck waiting for data).
+      - name: Post
+        id: loop
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: ${{ secrets.SITE_URL }}
+        run: npm run post-loop
+
+      # Only when an earlier step failed. It sends the failed step's id (and for the loop its outcome and counts),
+      # the run id and the time to the operator's private channel, and nothing else; it never fails the run.
+      - name: Alert on failure
+        id: alert
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          OPS_WEBHOOK_URL: ${{ secrets.OPS_WEBHOOK_URL }}
+          STEPS: ${{ toJSON(steps) }}
+        run: node scripts/workflow-alert.mjs

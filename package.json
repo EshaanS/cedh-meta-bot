@@ -28,6 +28,7 @@
     "optout": "tsx --env-file-if-exists=.env scripts/optout.ts",
     "blocklist": "tsx --env-file-if-exists=.env scripts/blocklist.ts",
     "db-check": "tsx --env-file-if-exists=.env scripts/db-check.ts",
+    "post-loop": "tsx --env-file-if-exists=.env scripts/post-loop.ts",
     "pair-commanders": "tsx --env-file-if-exists=.env scripts/fetch-pair-commanders.ts",
     "pair-report": "tsx --env-file-if-exists=.env scripts/pair-report.ts",
     "color-identity": "tsx --env-file-if-exists=.env scripts/fetch-color-identity.ts",
